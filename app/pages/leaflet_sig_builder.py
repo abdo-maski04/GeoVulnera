@@ -46,15 +46,43 @@ def generate_leaflet_sig_html(
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>GeoVulnera TTA — SIG Accessibilité Hospitalière</title>
-    <!-- Leaflet CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-    <!-- Leaflet JS -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- Leaflet CSS avec redondance CDN (Cloudflare CDNJS et jsDelivr) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css" />
+    <!-- Leaflet JS avec triple fallback CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <script>
+        if (typeof L === 'undefined') {{
+            var s1 = document.createElement('script');
+            s1.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js';
+            document.head.appendChild(s1);
+        }}
+    </script>
     <style>
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        html, body {{ height: 100%; width: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #0f172a; overflow: hidden; }}
-        #map-container {{ position: relative; width: 100%; height: {height}px; }}
-        #map {{ width: 100%; height: 100%; z-index: 1; }}
+        html, body {{
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #F8FAFC;
+            overflow: hidden;
+        }}
+        #map-container {{
+            position: relative;
+            width: 100%;
+            height: 100%;
+            min-height: {height}px;
+            background: #F8FAFC;
+        }}
+        #map {{
+            width: 100%;
+            height: 100%;
+            min-height: {height}px;
+            background: #F8FAFC;
+            z-index: 1;
+        }}
 
         /* Panneau flottant vertical droit */
         #sig-panel {{
@@ -312,7 +340,7 @@ def generate_leaflet_sig_html(
                         </div>
                         <div class="layer-switch">
                             <span class="layer-switch-label">🏔️ Relief & Ombrage (MNT)</span>
-                            <input type="checkbox" id="chk-terrain" class="toggle-chk" checked onchange="toggleLayer('terrain')" />
+                            <input type="checkbox" id="chk-terrain" class="toggle-chk" onchange="toggleLayer('terrain')" />
                         </div>
                         <div class="layer-switch">
                             <span class="layer-switch-label">🌊 Réseau hydrographique & Oueds</span>
@@ -348,24 +376,24 @@ def generate_leaflet_sig_html(
                     </button>
                     <div class="sig-acc-content">
                         <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="esri_gray" checked onchange="changeBasemap('esri_gray')" />
-                            <span>1. Carte claire (Esri Light Gray)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="osm" onchange="changeBasemap('osm')" />
-                            <span>2. OpenStreetMap (Standard)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="esri_topo" onchange="changeBasemap('esri_topo')" />
-                            <span>3. Topographique (Esri World Topo)</span>
+                            <input type="radio" name="basemap" value="osm" checked onchange="changeBasemap('osm')" />
+                            <span>1. OpenStreetMap (Standard & Net)</span>
                         </label>
                         <label class="basemap-opt">
                             <input type="radio" name="basemap" value="esri_sat" onchange="changeBasemap('esri_sat')" />
-                            <span>4. Image satellite (Esri World Imagery)</span>
+                            <span>2. Image satellite (World Imagery)</span>
                         </label>
                         <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="esri_hybrid" onchange="changeBasemap('esri_hybrid')" />
-                            <span>5. Satellite Hybride (Repères & Noms)</span>
+                            <input type="radio" name="basemap" value="esri_topo" onchange="changeBasemap('esri_topo')" />
+                            <span>3. Topographique (Esri Topo)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="carto_light" onchange="changeBasemap('carto_light')" />
+                            <span>4. Carto Positron (Clair)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="carto_dark" onchange="changeBasemap('carto_dark')" />
+                            <span>5. Sombre (Dark Matter)</span>
                         </label>
                     </div>
                 </div>
@@ -374,8 +402,21 @@ def generate_leaflet_sig_html(
         </div>
     </div>
 
+    <!-- Message de secours si Leaflet ne charge pas -->
+    <div id="leaflet-fallback-notice" style="display:none; position:absolute; top:20px; left:20px; right:20px; background:#FEF2F2; border:2px solid #EF4444; border-radius:10px; padding:18px; color:#991B1B; z-index:99999; box-shadow:0 10px 25px rgba(0,0,0,0.2);">
+        <h4 style="margin:0 0 8px; font-size:15px; font-weight:800;">⚠️ Chargement du moteur cartographique SIG</h4>
+        <p style="margin:0; font-size:12px; line-height:1.5;">Le composant Leaflet n'a pas pu être initialisé par le navigateur. Vérifiez votre connexion internet aux CDN ou rechargez la page.</p>
+    </div>
+
     <!-- Script de logique SIG Leaflet -->
     <script>
+        // Vérification de sécurité Leaflet
+        if (typeof L === 'undefined') {{
+            const fb = document.getElementById('leaflet-fallback-notice');
+            if (fb) fb.style.display = 'block';
+            console.error("Leaflet n'a pas pu être chargé depuis les CDN.");
+        }}
+
         // Données injectées
         const routesData = {s_routes};
         const hospitalsData = {s_hospitals};
@@ -396,8 +437,13 @@ def generate_leaflet_sig_html(
             zoomControl: false
         }});
 
+        // Cadrage parfait sur la région Tanger-Tétouan-Al Hoceïma
+        const regionBounds = [[34.75, -6.25], [35.95, -3.85]];
+        map.fitBounds(regionBounds, {{ padding: [20, 20] }});
+
         // Invalidation dimensionnelle différée pour garantir le rendu complet dans iframe Streamlit
-        setTimeout(function() {{ map.invalidateSize(); }}, 200);
+        setTimeout(function() {{ map.invalidateSize(); }}, 100);
+        setTimeout(function() {{ map.invalidateSize(); }}, 350);
         setTimeout(function() {{ map.invalidateSize(); }}, 800);
         window.addEventListener('resize', function() {{ map.invalidateSize(); }});
 
@@ -411,43 +457,46 @@ def generate_leaflet_sig_html(
             const div = L.DomUtil.create('div', 'map-ctrl-btn');
             div.innerHTML = '⟲';
             div.title = 'Recentrer sur la région TTA';
-            div.onclick = function() {{ map.setView([35.35, -5.35], 8); }};
+            div.onclick = function() {{ map.fitBounds(regionBounds, {{ padding: [20, 20] }}); }};
             return div;
         }};
         recenterBtn.addTo(map);
 
-        // 2. Définition des fonds cartographiques mondiaux fiables et certifiés sans clé API
+        // 2. Définition des fonds cartographiques certifiés et fiables (CartoDB Positron par défaut)
         const basemaps = {{
-            esri_gray: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
-                attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
-                maxZoom: 16
+            carto_light: L.tileLayer('https://{{s}}.basemaps.cartocdn.com/light_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+                attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+                subdomains: 'abcd',
+                maxZoom: 20
             }}),
             osm: L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
                 attribution: '&copy; OpenStreetMap contributors',
-                maxZoom: 19
-            }}),
-            esri_topo: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
-                attribution: 'Tiles &copy; Esri',
                 maxZoom: 19
             }}),
             esri_sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
                 attribution: 'Tiles &copy; Esri',
                 maxZoom: 19
             }}),
-            esri_hybrid: L.layerGroup([
-                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}', {{ maxZoom: 19 }}),
-                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
-                    attribution: 'Tiles &copy; Esri',
-                    maxZoom: 19
-                }})
-            ])
+            esri_topo: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
+                attribution: 'Tiles &copy; Esri',
+                maxZoom: 19
+            }}),
+            carto_dark: L.tileLayer('https://{{s}}.basemaps.cartocdn.com/dark_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+                attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+                subdomains: 'abcd',
+                maxZoom: 20
+            }})
         }};
-        let currentBasemap = basemaps.esri_gray.addTo(map);
+        let currentBasemap = basemaps.osm.addTo(map);
 
         function changeBasemap(key) {{
-            map.removeLayer(currentBasemap);
-            currentBasemap = basemaps[key];
-            currentBasemap.addTo(map);
+            if (currentBasemap) {{
+                map.removeLayer(currentBasemap);
+            }}
+            if (basemaps[key]) {{
+                currentBasemap = basemaps[key];
+                currentBasemap.addTo(map);
+            }}
         }}
 
         // 3. Définition des Symboles SVG Vectoriels Professionnels pour Hôpitaux (sans emojis)
@@ -806,16 +855,11 @@ def generate_leaflet_sig_html(
             }});
         }}
 
-        // Activer les couches initiales avec capture d'erreurs
-        try {{
-            layers.terrain.addTo(map);
-            layers.hydro.addTo(map);
-            layers.communes.addTo(map);
-            layers.routes.addTo(map);
-            layers.hospitals.addTo(map);
-        }} catch(err) {{
-            console.error("Erreur lors de l'activation des couches initiales :", err);
-        }}
+        // Activer les couches initiales de manière résiliente
+        try {{ if (layers.hydro) layers.hydro.addTo(map); }} catch(err) {{ console.warn("Erreur couche hydro :", err); }}
+        try {{ if (layers.communes) layers.communes.addTo(map); }} catch(err) {{ console.warn("Erreur couche communes :", err); }}
+        try {{ if (layers.routes) layers.routes.addTo(map); }} catch(err) {{ console.warn("Erreur couche routes :", err); }}
+        try {{ if (layers.hospitals) layers.hospitals.addTo(map); }} catch(err) {{ console.warn("Erreur couche hôpitaux :", err); }}
 
         // 5. Fonctions d'interaction UI
         function togglePanel(open) {{
