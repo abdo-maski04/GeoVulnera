@@ -119,7 +119,7 @@
 
 | # | Question | Échéance | Impact | Recommandation provisoire |
 |---|---|---|---|---|
-| D-008 | Seuils de trajet : garder 15/45 min ou ajuster ? | Semaine 2 (avec B) | Classes du score | **Examiner la distribution d'abord**, puis figer par écrit |
+| D-008 | Seuils de trajet : garder 15/45 min ou ajuster ? | **Tranchée** | Classes du score | Voir **D-015** : bornes 15/45 conservées après analyse de sensibilité |
 | D-009 | Épisodes météo du cas d'étude : lesquels ? | Semaine 3 (avec C) | Rapport | Choisir un épisode **documenté** (presse, bulletins) et vérifiable |
 | D-010 | Licence HCP : usage et redistribution autorisés ? | Cette semaine (encadrant) | Publication du dataset | Traiter comme bloquant |
 | D-011 | Tanger : score unique ou 4 scores d'arrondissement ? | Semaine 2 (avec B et C) | Carte et classement | **Score unique** au niveau 146 ; les 4 polygones n'affectent que l'affichage |
@@ -193,3 +193,75 @@
 **Conséquence.** Les fichiers utilisés sont : `data/processed/communes_TTA_2024.csv` (`start_lat`, `start_lon`) et `data/processed/health_facilities_TTA.csv` (`osm_type`, `osm_id`, `facility_type`, `lat`, `lon`). Aucun fichier parallèle ne doit circuler.
 
 **Plan B documenté.** En cas d'indisponibilité de la clé : `temps = distance × 1,4 ÷ 50 km/h`, colonne `methode = DETOUR_1.4`, déjà produit pour les 146 communes.
+
+---
+
+## D-018 — Deux champs, deux rôles : `dominant` (météo) et `raison` (facteur affiché)
+**Date :** 2026-11-25 · **Décideur :** Membre A (validée avec B) · **Statut :** ✅ adoptée
+
+**Contexte.** Deux vocabulaires coexistent et ne décrivent pas la même chose :
+`score.py` renvoie une `raison` en français (`pluie`, `chaleur`, `eloignement`), alors que la table
+`weather.risk_daily` stocke `dominant` en anglais (`rain`, `heat`, `both`, `none`) avec une contrainte
+`CHECK`. Écrire `eloignement` dans `dominant` fait **rejeter la ligne par PostgreSQL**.
+
+**Décision.** On garde les deux colonnes, chacune avec son rôle :
+
+| Champ | Où | Valeurs | Ce qu'il dit |
+|---|---|---|---|
+| `dominant` | `weather.risk_daily` (B) | `rain` / `heat` / `both` / `none` | Quelle **météo** domine, et rien d'autre |
+| `raison` | `weather.risk_daily` (A) | `pluie` / `chaleur` / `eloignement` | Quel **facteur est affiché** à l'utilisateur |
+
+**Règle de départage de `raison`.** On compare les trois composantes (`rain_level`, `heat_level`,
+`classe_trajet`) et on garde la plus grande ; en cas d'égalité, l'ordre est **pluie**, puis **chaleur**,
+puis **éloignement**. Une commune sans danger météo (`dominant = none`) a donc toujours
+`raison = eloignement` : le seul facteur qui reste est la distance.
+
+**Conséquence.** Aucun renommage, aucune donnée existante ne bouge, aucune contrainte SQL ne casse.
+Le dictionnaire des variables (§6) documente la différence.
+
+**Alternative écartée.** Renommer `dominant` en `raison` et y mettre les valeurs françaises : cela casse
+la contrainte `CHECK` existante et impose une migration des lignes déjà écrites par B, pour un gain nul.
+
+## D-019 — Le choix de l'hôpital de destination suit la liste officielle (v2)
+**Date :** 2026-11-27 · **Décideur :** Membre A · **Statut :** ✅ adoptée
+
+**Contexte.** Deux versions des temps de trajet coexistent. La v1
+(`travel_time_TTA_2024.csv`, D-015) retenait l'établissement OSM le plus proche
+parmi les 892 établissements du référentiel : un dispensaire ou un centre de
+santé pouvait donc devenir la « destination hospitalière » d'une commune, avec
+un temps de trajet très court. La v2 (`data/processed/v2/travel_time_TTA_2024.csv`,
+PR #20) restreint la destination aux **hôpitaux officiels** listés dans
+`config/hospital_whitelist.json`, complétés de candidats locaux. Contrôle
+effectué : pour Bni Bouayach, la v2 retient le *Centre Hospitalier Provincial
+Mohammed VI* à 14,3 km / 20,3 min (méthode `ORS_DRIVING_CAR`), là où la v1
+retenait un établissement à 3,0 min.
+
+**Décision.** La **v2 fait foi**. Le fichier canonique
+`data/processed/travel_time_TTA_2024.csv` prend le contenu de la v2 ; la v2
+reste archivée dans `data/processed/v2/`. Les bornes de classe ne changent pas :
+1 = moins de 15 min, 2 = de 15 à 45 min, 3 = plus de 45 min (D-015).
+
+**Effet mesuré.** 50 des 146 communes changent d'hôpital de destination, donc de
+temps de trajet (+5,5 min en moyenne), et **8 communes changent de classe** :
+
+| Commune | v1 (min) | v2 (min) | Classe |
+|---|---|---|---|
+| MA-01-571-0317 Saddina | 7,5 | 28,6 | 1 → 2 |
+| MA-01-051-0103 Bni Bouayach | 3,0 | 20,3 | 1 → 2 |
+| MA-01-573-0103 Martil | 5,0 | 17,0 | 1 → 2 |
+| MA-01-051-1317 Louta | 12,8 | 19,2 | 1 → 2 |
+| MA-01-051-1305 Arbaa Taourirt | 44,6 | 62,8 | 2 → 3 |
+| MA-01-051-1319 Nekkour | 37,6 | 55,8 | 2 → 3 |
+| MA-01-051-1323 Tifarouine | 35,7 | 45,5 | 2 → 3 |
+| MA-01-571-0513 Bni Leit | 43,8 | 45,2 | 2 → 3 |
+
+Répartition des classes : 22 / 66 / 58 (v1) → **18 / 66 / 62** (v2).
+
+**Conséquence.** La sensibilité des bornes et le score quotidien sont recalculés
+sur la v2. Deux runs ne sont comparables que si le même fichier de temps de
+trajet a servi.
+
+**Limite assumée.** La v2 augmente mécaniquement le nombre de communes
+« éloignées » : c'est le prix d'une définition plus stricte de la destination
+(aller à l'hôpital, pas au poste de santé le plus proche). Un temps plus long
+mais plus juste est préférable pour un indicateur d'accès aux soins.
