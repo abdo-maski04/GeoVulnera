@@ -154,7 +154,7 @@ class HospitalRoutesMapV2Tests(unittest.TestCase):
         )
 
         self.assertIsInstance(html, str)
-        self.assertIn("leaflet.js", html)
+        self.assertRegex(html, r"leaflet(\.min)?\.js")
         self.assertIn("sig-panel", html)
         self.assertIn("getHospitalSvgIcon", html)
         self.assertIn("CHU", html)

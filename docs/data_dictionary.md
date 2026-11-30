@@ -14,9 +14,10 @@
 | 1 | Référentiel communes | `data/processed/communes_TTA_2024.csv` | 146 × 25 |
 | 2 | Contours communaux | `data/processed/communes_TTA.geojson` | 146 × 8 |
 | 3 | Établissements de santé | `data/processed/health_facilities_TTA.csv` | 892 × 13 |
-| 4 | Temps de trajet et zones | `data/processed/travel_time_TTA_2024.csv`, `data/processed/access_zones_TTA.csv` | 146 × 15 et 146 × 13 |
+| 4 | Temps de trajet et zones | `data/processed/travel_time_TTA_2024.csv`, `data/processed/access_zones_TTA.csv`, `data/processed/v2/` | 146 × 15 et 146 × 13 |
 | 5 | Météo & seuils *(B)* | `weather.weather_daily`, `weather.thresholds`, `weather.forecast_daily` | voir section 5 |
 | 6 | Risque quotidien | `weather.risk_daily` (PostgreSQL) | 10 colonnes, voir section 6 |
+| 7 | Couches SIG et métadonnées *(dashboard)* | `data/processed/{terrain,hydro,hazards}/`, `data/processed/isochrones_*`, `data/metadata/` | couches raster / GeoJSON / CSV |
 
 ---
 
@@ -163,7 +164,7 @@ Source : extrait **OpenStreetMap** de Geofabrik (Maroc, 12/11/2026), filtré sur
 
 ## 4. `travel_time` — temps de trajet *(propriété A)*
 
-**Fichier livré :** `data/processed/travel_time_TTA_2024.csv` — **146 lignes × 15 colonnes**, une ligne par commune.
+**Fichier livré :** `data/processed/travel_time_TTA_2024.csv` — **146 lignes × 15 colonnes**, une ligne par commune (version **v2** promue comme référence canonique, identique à `data/processed/v2/travel_time_TTA_2024.csv`, voir D-019).
 **Statut en base :** les temps sont aujourd'hui lus depuis ce CSV ; une table `accessibility.travel_time` est prévue
 et devra contenir exactement les mêmes colonnes.
 
@@ -179,8 +180,8 @@ et devra contenir exactement les mêmes colonnes.
 | `hospital_name` | texte | — | OpenStreetMap | `OBSERVE` | Nom de l'hôpital (parfois en arabe). |
 | `hospital_lat` / `hospital_lon` | décimal | degrés | OpenStreetMap | `OBSERVE` | Coordonnées de l'hôpital. |
 | `distance_km` | décimal | km | OpenRouteService | `CALCULE` | Distance routière réelle. |
-| `temps_min` | décimal | minutes | OpenRouteService | `CALCULE` | Temps de trajet routier : 1,0 (min) / 36,7 (médiane) / 120,2 (max). **Ne vaut pas garantie en urgence.** |
-| `classe_trajet` | entier | 1-3 | Calculé | `CALCULE` | 1 = moins de 15 min, 2 = de 15 à 45 min, 3 = plus de 45 min (D-015). Distribution : 22 / 66 / 58. |
+| `temps_min` | décimal | minutes | OpenRouteService | `CALCULE` | Temps de trajet routier (v2) : 1,0 (min) / 38,45 (médiane) / 120,2 (max). **Ne vaut pas garantie en urgence.** |
+| `classe_trajet` | entier | 1-3 | Calculé | `CALCULE` | 1 = moins de 15 min, 2 = de 15 à 45 min, 3 = plus de 45 min (D-015). Distribution v2 : **18 / 66 / 62** (contre 22 / 66 / 58 en v1 ; voir D-019). |
 | `methode` | texte | — | — | — | `ORS_DRIVING_CAR` sur les 146 lignes. Aucun `DETOUR_1.4` n'a été livré. |
 
 La population de la commune n'est **pas** dans ce fichier : elle se trouve dans `communes_TTA_2024.csv` (§1)
@@ -188,7 +189,7 @@ et elle est reprise dans `access_zones_TTA.csv` (§4.1).
 
 ### 4.1 Zones d'accessibilité — `access_zones_TTA.csv`
 
-**146 lignes × 13 colonnes**, dérivées du fichier ci-dessus par `scripts/build_access_zones.py` (PR #15) :
+**146 lignes × 13 colonnes**, dérivées de la version **v1** par `scripts/build_access_zones.py` (PR #15) — ce tableau reflète donc encore la répartition v1 (`22` communes `≤ 15 min`), non régénérée après la bascule vers v2 (D-019) :
 `commune_code`, `name_fr`, `province`, `milieu`, `population_2024`, `temps_min`, `distance_km`, `hospital_name`,
 `zone_15_min`, `zone_30_min`, `zone_45_min`, `zone_60_min` (drapeaux 0/1) et `zone` (texte).
 
@@ -203,6 +204,16 @@ et elle est reprise dans `access_zones_TTA.csv` (§4.1).
 **Colonnes retirées du dictionnaire v1 :** `facility_id` (remplacé par `hospital_osm_type` + `hospital_osm_id`),
 `minutes` (vrai nom : `temps_min`) et `unpaved_share` (jamais calculé : le tag OSM `surface` n'est pas disponible
 sur les 146 tracés).
+
+### 4.2 Itinéraires routiers, isochrones et archive `v2`
+
+| Fichier | Format | Description |
+|---|---|---|
+| `data/processed/v2/travel_time_TTA_2024.csv` | CSV (146 × 15) | Archive exacte de la version **v2** des temps de trajet vers les hôpitaux officiels (identique au fichier canonique racine). |
+| `data/processed/v2/travel_routes_TTA.geojson` | GeoJSON | Tracés routiers ORS v2 correspondant aux 146 communes vers les destinations hospitalières retenues en v2. |
+| `data/processed/travel_routes_TTA.geojson` | GeoJSON | Tracés routiers des 146 communes conservés au niveau racine pour compatibilité SIG/historique. |
+| `data/processed/isochrones_tta_estimated.geojson` | GeoJSON | Isochrones estimées par interpolation régionale à partir des 146 trajets ORS v2 validés (seuils 15 / 30 / 45 / 60 min). |
+| `data/processed/isochrones_demographic_stats.json` | JSON | Statistiques démographiques régionales associées aux seuils isochrones v2 (population totale : 4 030 222 hab., `18 / 52 / 83 / 107` communes sous 15 / 30 / 45 / 60 min). |
 
 ---
 
@@ -284,7 +295,25 @@ et `computed_at`).
 
 ---
 
-## 7. Pièges à documenter dans le rapport
+## 7. Couches SIG, référentiels complémentaires et métadonnées *(dashboard)*
+
+Couches géospatiales et fichiers de traçabilité utilisés par les pages cartographiques du tableau de bord Streamlit (`app/`) :
+
+| Dossier / fichier | Type | Description |
+|---|---|---|
+| `data/processed/terrain/tta_dem_30m.tif` | GeoTIFF | Grille altimétrique régularisée (~400 m, `400 × 600` cellules, EPSG:4326) dérivée de Copernicus DEM (GLO-30 / GLO-90), 0 à 2 456 m. |
+| `data/processed/terrain/tta_slope_degrees_30m.tif` | GeoTIFF | Grille de pentes en degrés dérivée de la grille MNT ci-dessus. |
+| `data/processed/terrain/tta_hillshade_30m.tif` / `tta_hillshade_display.png` | GeoTIFF / PNG | Ombrage topographique et image de rendu web pour `PyDeck BitmapLayer`. |
+| `data/processed/terrain/tta_terrain_metadata.json` | JSON | Emprise, résolution effective et statistiques du modèle de terrain. |
+| `data/processed/hydro/tta_hydrobasins.geojson` | GeoJSON | Bassins hydrographiques de la région TTA. |
+| `data/processed/hydro/tta_hydrorivers.geojson` | GeoJSON | Réseau hydrographique principal de la région TTA. |
+| `data/processed/hazards/tta_territorial_constraints.geojson` | GeoJSON | Contraintes territoriales et zones d'aléas cartographiées dans le dashboard. |
+| `data/processed/official_public_health_tta_2025.csv`, `official_public_health_by_commune_2025.csv` | CSV | Données officielles complémentaires des établissements publics de santé (2025). |
+| `data/metadata/geospatial_sources.csv`, `data_inventory_sha256.csv`, `scientific_validation_registry.csv`, `audit_admin_geography_results.json` | CSV / JSON | Registre des sources géospatiales, empreintes SHA-256, validation scientifique et audit administratif. |
+
+---
+
+## 8. Pièges à documenter dans le rapport
 
 1. **Zéros initiaux** : `051` → `51` fait disparaître 50 communes d'une jointure. `dtype=str` partout.
 2. **Ordre des coordonnées** : ORS et Open-Meteo attendent parfois (lon, lat), parfois (lat, lon). Toujours vérifier le format exact dans la doc de l'API.
