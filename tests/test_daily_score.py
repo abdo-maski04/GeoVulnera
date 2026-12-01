@@ -6,7 +6,7 @@ Aucune base, aucun reseau : on construit de petits DataFrames a la main.
 import pandas as pd
 import pytest
 
-from tta_risk.scoring.daily import ajouter_score, verifier_temps
+from tta_risk.scoring.daily import ajouter_score, charger_temps, verifier_temps
 from tta_risk.scoring.danger import (
     DATA_AVAILABLE,
     DATA_INSUFFICIENT,
@@ -197,3 +197,48 @@ def test_ajouter_score_strict_temps_false_propage_indisponibilite():
     assert pd.isna(resultat["score"])
     assert resultat["niveau"] is None
     assert resultat["raison"] is None
+
+
+@pytest.mark.parametrize("bad_status", ["UNKNOWN", "PARTIAL", "", None, float("nan"), pd.NA])
+def test_weather_status_inconnu_ou_null_est_rejete_explicitement(bad_status):
+    df = pd.DataFrame([{**ligne(commune="MA-01-511-0100", rain=0, heat=0, temps=10.0), "weather_status": bad_status}])
+    with pytest.raises(ValueError, match="weather_status"):
+        ajouter_score(df)
+
+
+@pytest.mark.parametrize("bad_temps", [600.1, 750.0, float("inf"), float("-inf"), -1.0])
+def test_verifier_temps_rejette_infini_et_sup_600(bad_temps):
+    df = pd.DataFrame([ligne(commune="A", temps=bad_temps)])
+    with pytest.raises(ValueError, match="temps de trajet"):
+        verifier_temps(df)
+
+
+def test_verifier_temps_et_charger_temps_rejettent_doublons_contradictoires(tmp_path, monkeypatch):
+    # Doublons contradictoires dans verifier_temps
+    df_contrad = pd.DataFrame([
+        ligne(commune="MA-01-511-0100", temps=10.0),
+        ligne(commune="MA-01-511-0100", temps=25.0),
+    ])
+    with pytest.raises(ValueError, match="Doublon"):
+        verifier_temps(df_contrad)
+
+    # Doublons identiques multi-jours acceptes (ex. J, J+1)
+    df_multi = pd.DataFrame([
+        ligne(commune="MA-01-511-0100", temps=10.0),
+        ligne(commune="MA-01-511-0100", temps=10.0),
+    ])
+    verifier_temps(df_multi)
+
+    # CSV avec doublon contradictoire rejete par charger_temps
+    bad_csv = tmp_path / "bad_travel.csv"
+    bad_csv.write_text(
+        "commune_code,temps_min\nMA-01-511-0100,10.0\nMA-01-511-0100,45.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Doublon"):
+        charger_temps(str(bad_csv))
+
+    # Chemin relatif par defaut resolu meme hors racine du depot
+    monkeypatch.chdir(tmp_path)
+    loaded = charger_temps()
+    assert len(loaded) == 146

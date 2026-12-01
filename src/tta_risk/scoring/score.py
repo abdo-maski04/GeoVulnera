@@ -14,7 +14,9 @@ Formule (voir docs/methodology.md) :
 
 from __future__ import annotations
 
+import copy
 import math
+from pathlib import Path
 
 from .danger import DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE
 
@@ -29,6 +31,7 @@ DEFAUTS = {
 
 ORDRE_DEPARTAGE = ("pluie", "chaleur", "eloignement")
 MAX_TRAVEL_MINUTES = 600.0
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "config" / "scoring_config.yaml"
 
 
 def est_manquant(valeur) -> bool:
@@ -52,18 +55,48 @@ def seuils_complets(seuils) -> bool:
 
 
 def charger_config(chemin=None) -> dict:
-    """Lit config/scoring_config.yaml si PyYAML est installe, sinon utilise DEFAUTS."""
+    """Lit config/scoring_config.yaml si PyYAML est installe, sinon utilise DEFAUTS.
+
+    - Resout le chemin par defaut (ou relatif) depuis la racine du depot si le CWD differe.
+    - Un YAML absent ou vide retourne une copie propre de `DEFAUTS`.
+    - Un YAML syntaxiquement invalide ou non-dictionnaire leve `ValueError`.
+    """
     if chemin is None:
-        chemin = "config/scoring_config.yaml"
+        cible = DEFAULT_CONFIG_PATH
+    else:
+        cible = Path(chemin)
+        if not cible.is_absolute() and not cible.exists():
+            alt = DEFAULT_CONFIG_PATH.parents[1] / cible
+            if alt.exists():
+                cible = alt
+
     try:
         import yaml
     except ImportError:
-        return DEFAUTS
+        return copy.deepcopy(DEFAUTS)
+
     try:
-        with open(chemin, encoding="utf-8") as fichier:
-            return yaml.safe_load(fichier)
+        with cible.open(encoding="utf-8") as fichier:
+            contenu = yaml.safe_load(fichier)
     except FileNotFoundError:
-        return DEFAUTS
+        return copy.deepcopy(DEFAUTS)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Configuration YAML mal formee ({cible}) : {exc}") from exc
+
+    if contenu is None:
+        return copy.deepcopy(DEFAUTS)
+    if not isinstance(contenu, dict):
+        raise ValueError(
+            f"Configuration YAML invalide ({cible}) : un dictionnaire est attendu, recu {type(contenu).__name__}"
+        )
+
+    config = copy.deepcopy(DEFAUTS)
+    for cle, valeur in contenu.items():
+        if isinstance(valeur, dict) and isinstance(config.get(cle), dict):
+            config[cle].update(valeur)
+        else:
+            config[cle] = valeur
+    return config
 
 
 def niveau(valeur, seuils) -> int:

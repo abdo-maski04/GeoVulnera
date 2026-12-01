@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import psycopg
@@ -21,21 +21,32 @@ from src.tta_risk.scoring.danger import (
     DATA_UNAVAILABLE,
     compute_danger,
 )
+from src.tta_risk.weather.forecast_client import FORECAST_DAYS
 
 
 def _complete_commune_date_grid(
     df: pd.DataFrame,
     communes_temps: pd.DataFrame,
     issued_on: date,
-) -> tuple[pd.DataFrame, list[str]]:
-    """Garantit une ligne pour chaque `(commune_code, target_date)` attendu.
+) -> tuple[pd.DataFrame, list[str], list[date]]:
+    """Garantit une ligne pour chaque `(commune_code, target_date)` attendu sur J..J+2.
 
-    Une commune absente des previsions n'est jamais oubliee silencieusement ni
-    convertie en risque nul : elle reste presente avec `precip_mm/tmax_c = NaN`
-    pour etre propagee en `DATA_UNAVAILABLE`.
+    Une commune ou une date absente des previsions n'est jamais oubliee
+    silencieusement ni convertie en risque nul : elle reste presente avec
+    `precip_mm/tmax_c = NaN` pour etre propagee en `DATA_UNAVAILABLE`.
     """
     expected_codes = sorted(set(communes_temps["commune_code"].astype(str)))
-    target_dates = sorted(df["target_date"].dropna().unique())
+    expected_dates = [issued_on + timedelta(days=i) for i in range(FORECAST_DAYS)]
+
+    df_clean = df.copy()
+    df_clean["commune_code"] = df_clean["commune_code"].astype(str).str.strip()
+    df_clean["target_date"] = pd.to_datetime(df_clean["target_date"]).dt.date
+
+    present_codes = set(df_clean["commune_code"])
+    present_dates = set(df_clean["target_date"].dropna())
+    missing_communes = sorted(set(expected_codes) - present_codes)
+    missing_dates = [d for d in expected_dates if d not in present_dates]
+    target_dates = sorted(set(expected_dates) | present_dates)
 
     grid = pd.MultiIndex.from_product(
         [expected_codes, target_dates],
@@ -43,18 +54,13 @@ def _complete_commune_date_grid(
     ).to_frame(index=False)
     grid["forecast_issued_on"] = issued_on
 
-    df_clean = df.copy()
-    df_clean["commune_code"] = df_clean["commune_code"].astype(str).str.strip()
-    present_codes = set(df_clean["commune_code"])
-    missing_communes = sorted(set(expected_codes) - present_codes)
-
     merged = grid.merge(
         df_clean,
         on=["commune_code", "forecast_issued_on", "target_date"],
         how="left",
         validate="one_to_one",
     )
-    return merged, missing_communes
+    return merged, missing_communes, missing_dates
 
 
 def run(issued_on=None):
@@ -77,7 +83,12 @@ def run(issued_on=None):
         raise RuntimeError(f"Aucune prévision pour forecast_issued_on = {issued_on}")
 
     temps = charger_temps()
-    full_df, missing_communes = _complete_commune_date_grid(df, temps, issued_on)
+    full_df, missing_communes, missing_dates = _complete_commune_date_grid(df, temps, issued_on)
+    if missing_dates:
+        print(
+            f"Attention : {len(missing_dates)} date(s) de prevision completement absente(s) "
+            f"({', '.join(d.isoformat() for d in missing_dates)}) -> marquees {DATA_UNAVAILABLE}"
+        )
     if missing_communes:
         print(
             f"Attention : {len(missing_communes)} commune(s) absente(s) des previsions "

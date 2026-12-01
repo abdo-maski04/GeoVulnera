@@ -15,36 +15,87 @@ Sortie : le meme DataFrame avec cinq colonnes :
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
 from .danger import DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE
-from .score import DEFAUTS, charger_config, classe_trajet, couleur, est_manquant, raison, score
+from .score import (
+    DEFAUTS,
+    MAX_TRAVEL_MINUTES,
+    charger_config,
+    classe_trajet,
+    couleur,
+    est_manquant,
+    raison,
+    score,
+)
 
 CHEMIN_TRAJET = "data/processed/travel_time_TTA_2024.csv"
 COLONNES_REQUISES = ("commune_code", "rain_level", "heat_level", "danger", "temps_min")
+STATUTS_RISQUE_VALIDES = (DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE)
+
+
+def _detecter_doublons_temps_contradictoires(df: pd.DataFrame) -> None:
+    """Leve ValueError si un `commune_code` possede plusieurs temps de trajet distincts."""
+    codes = df["commune_code"].fillna("").astype(str).str.strip()
+    dups_mask = codes.duplicated(keep=False)
+    if not dups_mask.any():
+        return
+    subset = pd.DataFrame(
+        {
+            "commune_code": codes.loc[dups_mask],
+            "temps_min": pd.to_numeric(df.loc[dups_mask, "temps_min"], errors="coerce"),
+        }
+    )
+    contradictoires = [
+        code
+        for code, grp in subset.groupby("commune_code", sort=True)
+        if grp["temps_min"].nunique(dropna=False) > 1
+    ]
+    if contradictoires:
+        raise ValueError(
+            "Doublon(s) contradictoire(s) de commune_code dans les temps de trajet : "
+            + ", ".join(contradictoires)
+        )
 
 
 def charger_temps(chemin: str = CHEMIN_TRAJET) -> pd.DataFrame:
     """Deux colonnes : `commune_code` (texte) et `temps_min` (minutes)."""
+    cible = Path(chemin)
+    if not cible.is_absolute() and not cible.exists():
+        alt = Path(__file__).resolve().parents[3] / cible
+        if alt.exists():
+            cible = alt
     temps = pd.read_csv(
-        chemin,
+        cible,
         usecols=["commune_code", "temps_min"],
         dtype={"commune_code": str},
     )
-    temps["commune_code"] = temps["commune_code"].astype(str).str.strip()
+    temps["commune_code"] = temps["commune_code"].fillna("").astype(str).str.strip()
+    temps["temps_min"] = pd.to_numeric(temps["temps_min"], errors="coerce")
+    _detecter_doublons_temps_contradictoires(temps)
     return temps.drop_duplicates(subset="commune_code")
 
 
 def verifier_temps(df: pd.DataFrame) -> None:
     """Leve ValueError si une commune n'a pas de temps de trajet valide.
 
-    On ne fabrique pas une classe de trajet : une commune sans temps est une
-    erreur de donnees, pas un cas normal.
+    Rejette les valeurs manquantes, infinies, negatives ou > 600 minutes, ainsi que
+    les doublons contradictoires par `commune_code`.
     """
     for colonne in COLONNES_REQUISES:
         if colonne not in df.columns:
             raise ValueError(f"colonne manquante : {colonne}")
-    invalides = df["temps_min"].isna() | (pd.to_numeric(df["temps_min"], errors="coerce") < 0)
+    _detecter_doublons_temps_contradictoires(df)
+    numeric_temps = pd.to_numeric(df["temps_min"], errors="coerce")
+    invalides = (
+        numeric_temps.isna()
+        | ~np.isfinite(numeric_temps)
+        | (numeric_temps < 0)
+        | (numeric_temps > MAX_TRAVEL_MINUTES)
+    )
     manquantes = sorted(set(df.loc[invalides, "commune_code"].astype(str)))
     if manquantes:
         raise ValueError(
@@ -60,10 +111,11 @@ def _weather_status_for_row(ligne, has_weather_status: bool) -> str:
     )
     if has_weather_status:
         raw_status = ligne.weather_status
-        if raw_status == DATA_AVAILABLE and not weather_missing:
-            return DATA_AVAILABLE
-        if raw_status in (DATA_INSUFFICIENT, DATA_UNAVAILABLE):
-            return raw_status
+        if pd.isna(raw_status) or not isinstance(raw_status, str) or raw_status not in STATUTS_RISQUE_VALIDES:
+            raise ValueError(f"weather_status invalide ou manquant : {raw_status!r}")
+        if raw_status == DATA_AVAILABLE:
+            return DATA_AVAILABLE if not weather_missing else DATA_UNAVAILABLE
+        return raw_status
     return DATA_AVAILABLE if not weather_missing else DATA_UNAVAILABLE
 
 
@@ -140,9 +192,6 @@ def ajouter_score(
     resultat["raison"] = raisons
     resultat["data_status"] = statuts
     return resultat
-
-
-STATUTS_RISQUE_VALIDES = (DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE)
 
 
 def est_ligne_risque_valide(row: tuple, couleurs: dict | None = None) -> bool:

@@ -1,9 +1,14 @@
 """Tests unitaires du module de scoring (aucune base, aucun reseau)."""
 
+import sys
+import types
+
 import pytest
 
 from tta_risk.scoring.danger import DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE
 from tta_risk.scoring.score import (
+    DEFAUTS,
+    charger_config,
     classe_trajet,
     couleur,
     est_manquant,
@@ -220,4 +225,51 @@ def test_scorer_commune_strict_distingue_nul_valide_et_indisponible():
     assert manque_meteo["data_status"] == DATA_UNAVAILABLE
     assert manque_meteo["score"] is None
     assert manque_meteo["niveau"] is None
+
+
+def test_charger_config_yaml_vide_mal_forme_et_hors_racine(tmp_path, monkeypatch):
+    class FakeYAMLError(Exception):
+        pass
+
+    def make_fake_yaml(loader):
+        return types.SimpleNamespace(YAMLError=FakeYAMLError, safe_load=loader)
+
+    # 1. YAML vide -> safe_load renvoie None -> retourne copie propre de DEFAUTS
+    empty_yaml = tmp_path / "empty.yaml"
+    empty_yaml.write_text("# commentaires uniquement\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "yaml", make_fake_yaml(lambda _f: None))
+    cfg_empty = charger_config(str(empty_yaml))
+    assert isinstance(cfg_empty, dict)
+    assert cfg_empty == DEFAUTS
+    assert cfg_empty is not DEFAUTS
+
+    # 2. YAML mal forme -> YAMLError interceptee et convertie en ValueError
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("couleurs:\n  vert: [0\n", encoding="utf-8")
+
+    def raise_yaml_error(_f):
+        raise FakeYAMLError("syntax error")
+
+    monkeypatch.setitem(sys.modules, "yaml", make_fake_yaml(raise_yaml_error))
+    with pytest.raises(ValueError, match="YAML"):
+        charger_config(str(bad_yaml))
+
+    # 3. YAML non-dictionnaire -> ValueError explicite
+    list_yaml = tmp_path / "list.yaml"
+    list_yaml.write_text("- item1\n- item2\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "yaml", make_fake_yaml(lambda _f: ["item1", "item2"]))
+    with pytest.raises(ValueError, match="dictionnaire"):
+        charger_config(str(list_yaml))
+
+    # 4. Resolution du chemin par defaut et relatif depuis un autre CWD
+    monkeypatch.setitem(
+        sys.modules,
+        "yaml",
+        make_fake_yaml(lambda _f: {"bornes_trajet": {"classe_1_max_min": 15, "classe_2_max_min": 45}}),
+    )
+    monkeypatch.chdir(tmp_path)
+    cfg_default = charger_config()
+    cfg_rel = charger_config("config/scoring_config.yaml")
+    assert cfg_default["couleurs"] == DEFAUTS["couleurs"]
+    assert cfg_rel["bornes_trajet"]["classe_1_max_min"] == 15
 
