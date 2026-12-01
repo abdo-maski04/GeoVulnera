@@ -19,9 +19,11 @@ de la période, de la couverture, des doublons, des valeurs manquantes, des plag
 | Période demandée | `2016-01-01` → `2025-12-31`, soit **3 653 jours** par commune |
 | Fuseau horaire | `Africa/Casablanca` |
 | Clé API | **aucune** — accès libre et gratuit |
-| Téléchargement | le 27 novembre 2026, par le module `src/tta_risk/weather/load_history.py` (propriété B, non modifié) |
-| Volume obtenu | **146 communes × 3 653 jours = 533 338 lignes** |
-| Stockage | PostgreSQL, conteneur `postgres_tta_risk`, base `tta_risk`, table `weather.weather_daily` |
+| Localisation interrogée | **Phase 1 (corrigée en code)** : `start_lat`, `start_lon` (point représentatif intérieur, cohérent avec ORS et `D-002`) pour l'historique et les prévisions *(remarque : le chargement initial du 27/11 avait utilisé `centroid_lat`, `centroid_lon`, dont le centroïde de Gueznaia sortait du polygone vers Hjar Ennhal à 5,03 km ; vérification/rechargement en base à effectuer)* |
+| Téléchargement initial | le 27 novembre 2026, par le module `src/tta_risk/weather/load_history.py` |
+| Prévisions quotidiennes | Open-Meteo Forecast (`https://api.open-meteo.com/v1/forecast`), horizon **3 jours** (`FORECAST_DAYS = 3`, `438` lignes attendues pour `146 × 3`) |
+| Volume historique attendu | **146 communes × 3 653 jours = 533 338 lignes** (10 ans dont 3 bissextiles : 2016, 2020, 2024) |
+| Stockage | PostgreSQL, conteneur `postgres_tta_risk`, base `tta_risk`, tables `weather.weather_daily`, `weather.thresholds`, `weather.forecast_daily` |
 
 **Reproductibilité.** L'acquisition se rejoue avec une seule commande (environ 2 h, quota Open-Meteo oblige) :
 
@@ -105,18 +107,19 @@ vraiment (novembre à mars) dispose de seuils complets pour les 146 communes.
 
 ---
 
-## 5. Points à corriger dans le pipeline (propriété B — signalés, non modifiés)
+## 5. État des contrôles dans le pipeline (mises à jour Phase 1 et points restants)
 
-Conformément à la règle « ne pas modifier la logique météo d'Abderrahmane », ces points sont
-**documentés et transmis**, pas corrigés ici.
+Les constats ci-dessous distinguent ce qui a été corrigé dans le code en **Phase 1** et ce qui reste à valider sur PostgreSQL ou par décision scientifique :
 
-| # | Constat | Risque |
-|---|---|---|
-| 1 | **Aucun contrôle des valeurs nulles** : `precipitation_sum` et `temperature_2m_max` acceptent `NULL`, aucun test ne le vérifie. | une valeur vide deviendrait silencieusement « pas de danger » |
-| 2 | **Aucun contrôle des plages physiques** (pluie ≥ 0, tmax entre −20 et 55 °C). | une valeur aberrante entrerait dans les seuils |
-| 3 | **La chaleur n'a pas de garde-fou de jours manquants** : `MIN_RAIN_DAYS` protège la pluie, mais un `heat_p90` serait calculé même sur un mois incomplet. | faux seuil silencieux (sans effet aujourd'hui : 0 mois concerné, cf. contrôle 6) |
-| 4 | **`already_loaded()`** considère une commune complète si `count(*) = 3653` ; une commune à 3 652 jours serait retéléchargée à chaque exécution sans jamais déclencher d'alerte. | boucle silencieuse |
-| 5 | **Documentation** : `python scripts\build_thresholds.py` ne fonctionne pas (import `src` introuvable) ; il faut `python -m scripts.build_thresholds`. Idem pour `run_risk_daily`. | commande du README inopérante |
+| # | Constat | État après Phase 1 | Risque / Suite |
+|---|---|---|---|
+| 1 | **Coordonnées Open-Meteo (`centroid` vs `start`)** | **Corrigé en code** (`coordinates.py`, `load_history.py`, `forecast_loader.py`) : bascule vers `start_lat`/`start_lon` + `dtype=str` | Auditer/recharger les communes à fort écart (`Gueznaia`, `Lamjaara`, `Bni Gmil`, `Tamorot`) une fois PostgreSQL démarré |
+| 2 | **Régression `MIN_RAIN_DAYS = 20` (commit `fe4906a`)** | **Corrigé en code** (`thresholds.py`) : restauration de `MIN_RAIN_DAYS = 20` + ajout de `MIN_HEAT_DAYS = 20` | Exécuter `build_thresholds` et `test_thresholds.py` sur la base PostgreSQL ; soumettre un éventuel repli estival à Hakima |
+| 3 | **Contrôle des valeurs `NULL`, NaN et plages physiques** | **Corrigé en code** (`_http.py`, `history_client.py`, `forecast_client.py`, `database.py`, `thresholds.py`) | Conversion `NaN -> None`, rejet API sur séries incomplètes/aberrantes ; aucune imputation silencieuse par 0 |
+| 4 | **`already_loaded()` sur le seul `count(*) = 3653`** | **Corrigé en code** (`inspect_history_coverage()` dans `load_history.py`) | Vérifie bornes `2016-01-01..2025-12-31`, `COUNT(DISTINCT date) = 3653`, 0 `NULL`/`NaN` et plages valides (`complete` / `incomplete` / `missing`) |
+| 5 | **Gestion HTTP 429/5xx des prévisions** | **Corrigé en code** (`_http.py`, `forecast_client.py`, `forecast_loader.py`) | Distinction `RateLimitError` quota vs pause minute, validation stricte des 3 jours consécutifs |
+| 6 | **Limites climatiques & spatiales (littoral, Rif, réanalyse vs NWP)** | **Documenté** (§ 4 et `methodology.md`) | Soumettre à Hakima (Phase 2) : gestion explicite `DATA_UNAVAILABLE` vs `danger = 0` quand un seuil pluie est `NULL` |
+| 7 | **Commandes scripts** | Utiliser `python -m scripts.build_thresholds` / `python -m scripts.run_risk_daily` | À harmoniser dans les supports de démo |
 
 ---
 

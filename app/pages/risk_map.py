@@ -39,15 +39,18 @@ from pyproj import Geod
 import pages.health_map as health_map_mod
 import pages.hospital_routes_map as hospital_routes_map_mod
 import pages.territorial_risk_map as territorial_risk_map_mod
+import pages.weather_map as weather_map_mod
 
 importlib.reload(map_utils)
 importlib.reload(health_map_mod)
 importlib.reload(territorial_risk_map_mod)
 importlib.reload(hospital_routes_map_mod)
+importlib.reload(weather_map_mod)
 
 from pages.health_map import render_health_map  # noqa: E402
 from pages.hospital_routes_map import render_hospital_routes_map  # noqa: E402
 from pages.territorial_risk_map import render_territorial_risk_map  # noqa: E402
+from pages.weather_map import render_weather_vulnerability_map  # noqa: E402
 
 REGION_NAME = "Tanger-Tétouan-Al Hoceïma"
 BASE_MAP_CHOICES = {
@@ -1006,6 +1009,7 @@ def render_interactive_risk_map(
                 "⚠️ Carte 2 : Risque & Vulnérabilité Territoriale",
                 "🛣️ Carte 3 : Itinéraires vers les Hôpitaux",
                 "🌐 Vue SIG Plein Écran (Historique)",
+                "🌦️ Carte Météo & Vulnérabilité",
             ],
             horizontal=True,
             key="geovulnera_active_map_selector",
@@ -1045,6 +1049,9 @@ def render_interactive_risk_map(
         return
     elif map_tabs == "🛣️ Carte 3 : Itinéraires vers les Hôpitaux":
         render_hospital_routes_map(communes, commune_geojson, facilities)
+        return
+    elif map_tabs == "🌦️ Carte Météo & Vulnérabilité":
+        render_weather_vulnerability_map(communes, commune_geojson, facilities)
         return
 
     st.markdown(MAP_SCREEN_CSS, unsafe_allow_html=True)

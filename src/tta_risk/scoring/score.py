@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 
+from .danger import DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE
+
 DEFAUTS = {
     "seuils": {
         "pluie": {"niveau_1": "rain_p65", "niveau_2": "rain_p80", "niveau_3": "rain_p90"},
@@ -26,16 +28,27 @@ DEFAUTS = {
 }
 
 ORDRE_DEPARTAGE = ("pluie", "chaleur", "eloignement")
+MAX_TRAVEL_MINUTES = 600.0
 
 
 def est_manquant(valeur) -> bool:
-    """True si la valeur est absente (None ou NaN)."""
+    """True si la valeur est absente (None, pd.NA, NaN ou infinie)."""
     if valeur is None:
         return True
     try:
-        return math.isnan(float(valeur))
+        return not math.isfinite(float(valeur))
     except (TypeError, ValueError):
+        return True
+
+
+def seuils_complets(seuils) -> bool:
+    """True si les 3 seuils (p65, p80, p90) sont presents, finis et ordonnes."""
+    if seuils is None or len(seuils) != 3:
         return False
+    if any(est_manquant(s) for s in seuils):
+        return False
+    p65, p80, p90 = (float(s) for s in seuils)
+    return p65 <= p80 <= p90
 
 
 def charger_config(chemin=None) -> dict:
@@ -71,13 +84,15 @@ def niveau(valeur, seuils) -> int:
 def classe_trajet(temps_min, bornes=None) -> int:
     """1 si < 15 min, 2 de 15 a 45 min, 3 au-dela. Jamais 0.
 
-    Une duree inconnue leve ValueError : on ne fabrique pas une classe.
+    Une duree inconnue ou hors bornes [0, 600] leve ValueError : on ne fabrique pas une classe.
     """
     if est_manquant(temps_min):
         raise ValueError("temps de trajet inconnu : la classe ne peut pas etre calculee")
     if bornes is None:
         bornes = DEFAUTS["bornes_trajet"]
     temps_min = float(temps_min)
+    if temps_min < 0.0 or temps_min > MAX_TRAVEL_MINUTES:
+        raise ValueError(f"temps de trajet invalide : {temps_min}")
     if temps_min < float(bornes["classe_1_max_min"]):
         return 1
     if temps_min <= float(bornes["classe_2_max_min"]):
@@ -87,15 +102,23 @@ def classe_trajet(temps_min, bornes=None) -> int:
 
 def score(danger_meteo: int, classe: int) -> int:
     """Score = danger x classe. Valeurs possibles : 0, 1, 2, 3, 4, 6, 9."""
-    if not 0 <= danger_meteo <= 3:
+    if est_manquant(danger_meteo):
+        raise ValueError("danger_meteo manquant : impossible de calculer le score")
+    if est_manquant(classe):
+        raise ValueError("classe de trajet manquante : impossible de calculer le score")
+    danger_int = int(danger_meteo)
+    classe_int = int(classe)
+    if not 0 <= danger_int <= 3:
         raise ValueError("danger_meteo doit etre entre 0 et 3")
-    if not 1 <= classe <= 3:
+    if not 1 <= classe_int <= 3:
         raise ValueError("classe de trajet doit etre entre 1 et 3")
-    return int(danger_meteo) * int(classe)
+    return danger_int * classe_int
 
 
 def couleur(valeur_score: int, couleurs=None) -> str:
     """vert / jaune / orange / rouge."""
+    if est_manquant(valeur_score):
+        raise ValueError("score manquant : couleur impossible")
     if couleurs is None:
         couleurs = DEFAUTS["couleurs"]
     for nom, valeurs in couleurs.items():
@@ -106,7 +129,7 @@ def couleur(valeur_score: int, couleurs=None) -> str:
 
 def raison(danger_pluie: int, danger_chaleur: int, classe: int) -> str:
     """Composante dominante : pluie, chaleur ou eloignement."""
-    composantes = {"pluie": danger_pluie, "chaleur": danger_chaleur, "eloignement": classe}
+    composantes = {"pluie": int(danger_pluie), "chaleur": int(danger_chaleur), "eloignement": int(classe)}
     maximum = max(composantes.values())
     for nom in ORDRE_DEPARTAGE:
         if composantes[nom] == maximum:
@@ -114,7 +137,7 @@ def raison(danger_pluie: int, danger_chaleur: int, classe: int) -> str:
     raise AssertionError("inatteignable")
 
 
-def personnes_exposees(population, niveau_couleur: str) -> int:
+def personnes_exposees(population, niveau_couleur: str | None) -> int:
     """Population des communes rouges ; 0 sinon (axe separe, jamais multiplie)."""
     if niveau_couleur != "rouge" or est_manquant(population):
         return 0
@@ -146,4 +169,68 @@ def scorer_commune(pluie_mm, tmax_c, temps_min, population=None,
         "niveau": niveau_couleur,
         "raison": raison(danger_pluie, danger_chaleur, classe),
         "personnes_exposees": personnes_exposees(population, niveau_couleur),
+    }
+
+
+def scorer_commune_strict(
+    pluie_mm,
+    tmax_c,
+    temps_min,
+    population=None,
+    seuils_pluie=(None, None, None),
+    seuils_chaleur=(None, None, None),
+    config=None,
+) -> dict:
+    """Scoring strict : ne calcule jamais `score = 0` si meteo ou seuils manquent."""
+    if config is None:
+        config = DEFAUTS
+    bornes = config.get("bornes_trajet", DEFAUTS["bornes_trajet"])
+    couleurs = config.get("couleurs", DEFAUTS["couleurs"])
+
+    try:
+        classe: int | None = classe_trajet(temps_min, bornes)
+    except ValueError:
+        classe = None
+
+    pluie_valide = not est_manquant(pluie_mm) and float(pluie_mm) >= 0.0
+    tmax_valide = not est_manquant(tmax_c) and -50.0 <= float(tmax_c) <= 60.0
+    seuils_pluie_ok = seuils_complets(seuils_pluie)
+    seuils_chaleur_ok = seuils_complets(seuils_chaleur)
+
+    if classe is None or not (pluie_valide and tmax_valide):
+        statut = DATA_UNAVAILABLE
+    elif not (seuils_pluie_ok and seuils_chaleur_ok):
+        statut = DATA_INSUFFICIENT
+    else:
+        statut = DATA_AVAILABLE
+
+    if statut != DATA_AVAILABLE:
+        return {
+            "composante_pluie": None,
+            "composante_chaleur": None,
+            "danger_meteo": None,
+            "classe_trajet": classe,
+            "score": None,
+            "niveau": None,
+            "raison": None,
+            "personnes_exposees": 0,
+            "data_status": statut,
+        }
+
+    danger_pluie = 0 if float(pluie_mm) < 1.0 else niveau(pluie_mm, seuils_pluie)
+    danger_chaleur = niveau(tmax_c, seuils_chaleur)
+    danger_meteo = max(danger_pluie, danger_chaleur)
+    valeur = score(danger_meteo, classe)
+    niveau_couleur = couleur(valeur, couleurs)
+
+    return {
+        "composante_pluie": danger_pluie,
+        "composante_chaleur": danger_chaleur,
+        "danger_meteo": danger_meteo,
+        "classe_trajet": classe,
+        "score": valeur,
+        "niveau": niveau_couleur,
+        "raison": raison(danger_pluie, danger_chaleur, classe),
+        "personnes_exposees": personnes_exposees(population, niveau_couleur),
+        "data_status": DATA_AVAILABLE,
     }

@@ -29,21 +29,44 @@ CREATE TABLE IF NOT EXISTS weather.forecast_daily (
     PRIMARY KEY (commune_code, forecast_issued_on, target_date)
 );
 
--- Danger météo quotidien par commune (le score final s'ajoutera plus tard)
+-- Danger météo et score quotidien par commune (avec statut explicite de disponibilité)
 CREATE TABLE IF NOT EXISTS weather.risk_daily (
     commune_code        TEXT     NOT NULL,
     forecast_issued_on  DATE     NOT NULL,
     target_date         DATE     NOT NULL,
     precip_mm           REAL,
     tmax_c              REAL,
-    rain_level          SMALLINT NOT NULL CHECK (rain_level BETWEEN 0 AND 3),
-    heat_level          SMALLINT NOT NULL CHECK (heat_level BETWEEN 0 AND 3),
-    danger              SMALLINT NOT NULL CHECK (danger BETWEEN 0 AND 3),
-    dominant            TEXT     NOT NULL CHECK (dominant IN ('rain', 'heat', 'both', 'none')),
+    rain_level          SMALLINT          CHECK (rain_level BETWEEN 0 AND 3),
+    heat_level          SMALLINT          CHECK (heat_level BETWEEN 0 AND 3),
+    danger              SMALLINT          CHECK (danger BETWEEN 0 AND 3),
+    dominant            TEXT              CHECK (dominant IN ('rain', 'heat', 'both', 'none')),
     classe_trajet       SMALLINT          CHECK (classe_trajet BETWEEN 1 AND 3),
     score               SMALLINT          CHECK (score IN (0, 1, 2, 3, 4, 6, 9)),
     niveau              TEXT              CHECK (niveau IN ('vert', 'jaune', 'orange', 'rouge')),
     raison              TEXT              CHECK (raison IN ('pluie', 'chaleur', 'eloignement')),
+    data_status         TEXT     NOT NULL DEFAULT 'DATA_AVAILABLE'
+                                          CHECK (data_status IN ('DATA_AVAILABLE', 'DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')),
     computed_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (commune_code, forecast_issued_on, target_date)
+    PRIMARY KEY (commune_code, forecast_issued_on, target_date),
+    CONSTRAINT risk_daily_status_consistency CHECK (
+        (
+            data_status = 'DATA_AVAILABLE'
+            AND rain_level IS NOT NULL
+            AND heat_level IS NOT NULL
+            AND danger IS NOT NULL
+            AND dominant IS NOT NULL
+            AND (score IS NULL OR (classe_trajet IS NOT NULL AND score = danger * classe_trajet AND niveau IS NOT NULL AND raison IS NOT NULL))
+        )
+        OR (
+            data_status IN ('DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')
+            AND danger IS NULL
+            AND dominant IS NULL
+            AND score IS NULL
+            AND niveau IS NULL
+            AND raison IS NULL
+        )
+    )
 );
+
+CREATE INDEX IF NOT EXISTS idx_risk_daily_issued_status
+    ON weather.risk_daily (forecast_issued_on, target_date, data_status);

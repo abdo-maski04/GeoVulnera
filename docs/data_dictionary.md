@@ -16,7 +16,7 @@
 | 3 | Établissements de santé | `data/processed/health_facilities_TTA.csv` | 892 × 13 |
 | 4 | Temps de trajet et zones | `data/processed/travel_time_TTA_2024.csv`, `data/processed/access_zones_TTA.csv`, `data/processed/v2/` | 146 × 15 et 146 × 13 |
 | 5 | Météo & seuils *(B)* | `weather.weather_daily`, `weather.thresholds`, `weather.forecast_daily` | voir section 5 |
-| 6 | Risque quotidien | `weather.risk_daily` (PostgreSQL) | 10 colonnes, voir section 6 |
+| 6 | Risque quotidien | `weather.risk_daily` (PostgreSQL) | 15 colonnes, voir section 6 |
 | 7 | Couches SIG et métadonnées *(dashboard)* | `data/processed/{terrain,hydro,hazards}/`, `data/processed/isochrones_*`, `data/metadata/` | couches raster / GeoJSON / CSV |
 
 ---
@@ -277,14 +277,15 @@ Table écrite par `scripts/run_risk_daily.py`. Le danger météo et le score son
 | `target_date` | date | — | — | Jour visé. |
 | `precip_mm` | réel | mm | `PREVU` | Pluie prévue. |
 | `tmax_c` | réel | °C | `PREVU` | Température maximale prévue. |
-| `rain_level` | petit entier | 0-3 | `CALCULE` | Niveau pluie : 0 si moins de 1 mm ; 1 si ≥ p65 ; 2 si ≥ p80 ; 3 si ≥ p90. |
-| `heat_level` | petit entier | 0-3 | `CALCULE` | Niveau chaleur, mêmes seuils appliqués à `tmax_c`. |
-| `danger` | petit entier | 0-3 | `CALCULE` | `max(rain_level, heat_level)`. C'est le `danger_meteo` de la méthodologie. |
-| `dominant` | texte | — | `CALCULE` | Météo dominante **uniquement** : `rain` / `heat` / `both` / `none`. Ne vaut jamais `eloignement` (D-018). |
+| `rain_level` | petit entier | 0-3 | `CALCULE` | Niveau pluie : 0 si moins de 1 mm ; 1 si ≥ p65 ; 2 si ≥ p80 ; 3 si ≥ p90 ; `NULL` si donnée ou seuil manquant. |
+| `heat_level` | petit entier | 0-3 | `CALCULE` | Niveau chaleur, mêmes seuils appliqués à `tmax_c` ; `NULL` si donnée ou seuil manquant. |
+| `danger` | petit entier | 0-3 | `CALCULE` | `max(rain_level, heat_level)` lorsque `data_status = DATA_AVAILABLE` ; `NULL` sinon (jamais converti en `0`). |
+| `dominant` | texte | — | `CALCULE` | Météo dominante **uniquement** : `rain` / `heat` / `both` / `none` (`NULL` si indisponible). Ne vaut jamais `eloignement` (D-018). |
 | `classe_trajet` | petit entier | 1-3 | `CALCULE` | 1 = moins de 15 min, 2 = de 15 à 45 min, 3 = plus de 45 min (D-015). Vient de `travel_time_TTA_2024.csv`. |
-| `score` | petit entier | 0-9 | `CALCULE` | `danger × classe_trajet` → 0, 1, 2, 3, 4, 6, 9. **Score ordinal, pas une probabilité.** |
-| `niveau` | texte | — | `CALCULE` | `vert` (0) / `jaune` (1-2) / `orange` (3-4) / `rouge` (6-9). |
-| `raison` | texte | — | `CALCULE` | Facteur **affiché** : `pluie` / `chaleur` / `eloignement`. Départage : pluie, puis chaleur, puis éloignement. Voir D-018. |
+| `score` | petit entier | 0-9 | `CALCULE` | `danger × classe_trajet` → 0, 1, 2, 3, 4, 6, 9 (`NULL` si `data_status ≠ DATA_AVAILABLE`). **Score ordinal, pas une probabilité.** |
+| `niveau` | texte | — | `CALCULE` | `vert` (0) / `jaune` (1-2) / `orange` (3-4) / `rouge` (6-9), ou `NULL` si indisponible. |
+| `raison` | texte | — | `CALCULE` | Facteur **affiché** : `pluie` / `chaleur` / `eloignement` (`NULL` si indisponible). Départage : pluie, puis chaleur, puis éloignement. Voir D-018. |
+| `data_status` | texte | — | `CALCULE` | Disponibilité explicite : `DATA_AVAILABLE` / `DATA_INSUFFICIENT` / `DATA_UNAVAILABLE`. |
 | `computed_at` | horodatage | — | — | Date d'écriture, automatique. |
 
 **Colonnes retirées du dictionnaire v1 :** `danger_meteo` (nom réel : `danger`), `composante_pluie` et

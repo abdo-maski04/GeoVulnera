@@ -2,14 +2,18 @@
 
 import pytest
 
+from tta_risk.scoring.danger import DATA_AVAILABLE, DATA_INSUFFICIENT, DATA_UNAVAILABLE
 from tta_risk.scoring.score import (
     classe_trajet,
     couleur,
+    est_manquant,
     niveau,
     personnes_exposees,
     raison,
     score,
     scorer_commune,
+    scorer_commune_strict,
+    seuils_complets,
 )
 
 pytestmark = pytest.mark.unit
@@ -160,3 +164,60 @@ def test_commune_proche_sous_la_pluie_reste_jaune():
     assert resultat["danger_meteo"] == 3
     assert resultat["score"] == 3
     assert resultat["niveau"] == "orange"
+
+
+def test_validation_stricte_entrees_score():
+    assert est_manquant(None) is True
+    assert est_manquant(float("nan")) is True
+    assert est_manquant(float("inf")) is True
+    assert seuils_complets(SEUILS) is True
+    assert seuils_complets((12.0, None, 30.0)) is False
+    assert seuils_complets((20.0, 10.0, 30.0)) is False
+
+    with pytest.raises(ValueError):
+        classe_trajet(-1.0)
+    with pytest.raises(ValueError):
+        score(None, 2)
+    with pytest.raises(ValueError):
+        couleur(None)
+    assert personnes_exposees(10000, None) == 0
+
+
+def test_scorer_commune_strict_distingue_nul_valide_et_indisponible():
+    ok_nul = scorer_commune_strict(
+        pluie_mm=0.2,
+        tmax_c=20.0,
+        temps_min=60.0,
+        population=15000,
+        seuils_pluie=SEUILS,
+        seuils_chaleur=(30.0, 34.0, 38.0),
+    )
+    assert ok_nul["data_status"] == DATA_AVAILABLE
+    assert ok_nul["score"] == 0
+    assert ok_nul["niveau"] == "vert"
+    assert ok_nul["raison"] == "eloignement"
+
+    manque_seuil = scorer_commune_strict(
+        pluie_mm=0.0,
+        tmax_c=25.0,
+        temps_min=60.0,
+        population=15000,
+        seuils_pluie=(None, None, None),
+        seuils_chaleur=(30.0, 34.0, 38.0),
+    )
+    assert manque_seuil["data_status"] == DATA_INSUFFICIENT
+    assert manque_seuil["score"] is None
+    assert manque_seuil["niveau"] is None
+    assert manque_seuil["raison"] is None
+
+    manque_meteo = scorer_commune_strict(
+        pluie_mm=None,
+        tmax_c=25.0,
+        temps_min=60.0,
+        seuils_pluie=SEUILS,
+        seuils_chaleur=(30.0, 34.0, 38.0),
+    )
+    assert manque_meteo["data_status"] == DATA_UNAVAILABLE
+    assert manque_meteo["score"] is None
+    assert manque_meteo["niveau"] is None
+

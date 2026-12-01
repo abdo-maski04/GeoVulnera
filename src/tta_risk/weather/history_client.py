@@ -1,65 +1,112 @@
-import time
+"""Client Open-Meteo Archive pour l'historique météorologique communal."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
 
 import pandas as pd
 import requests as req
+
+from ._http import (
+    MAX_ATTEMPTS,
+    MAX_TEMP_C,
+    MIN_PRECIP_MM,
+    MIN_TEMP_C,
+    OpenMeteoDataError,
+    RateLimitError,
+    extract_daily_block,
+    request_open_meteo_json,
+    validate_lat_lon,
+)
 
 # constants
 URL_API = "https://archive-api.open-meteo.com/v1/archive"
 DAILY = "precipitation_sum,temperature_2m_max"
 TIMEZONE = "Africa/Casablanca"
-MAX_ATTEMPTS = 5
+
+__all__ = [
+    "DAILY",
+    "MAX_ATTEMPTS",
+    "OpenMeteoDataError",
+    "RateLimitError",
+    "TIMEZONE",
+    "URL_API",
+    "fetch_commune_weather",
+]
 
 
-class RateLimitError(Exception):
-    """Limite horaire ou journalière atteinte : inutile de réessayer maintenant."""
+def _parse_iso_date(value: str | date) -> date:
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value).strip())
 
 
-def _reason(response):
-    """Message d'Open-Meteo pour un 429 (indique quelle limite est atteinte)."""
-    try:
-        return response.json().get("reason", response.text)
-    except ValueError:
-        return response.text
+def fetch_commune_weather(
+    commune_code: str,
+    latitude: float,
+    longitude: float,
+    start_date: str | date,
+    end_date: str | date,
+) -> pd.DataFrame:
+    """Télécharge et valide la série journalière historique d'une commune."""
+    code = str(commune_code).strip()
+    if not code:
+        raise ValueError("commune_code vide")
+    lat, lon = validate_lat_lon(latitude, longitude)
 
+    start_d = _parse_iso_date(start_date)
+    end_d = _parse_iso_date(end_date)
+    if end_d < start_d:
+        raise ValueError(f"Plage de dates invalide : {start_d} > {end_d}")
+    expected_days = (end_d - start_d).days + 1
+    expected_dates = [start_d + timedelta(days=i) for i in range(expected_days)]
 
-def fetch_commune_weather(commune_code, latitude, longitude, start_date, end_date):
     params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "start_date": start_date,
-        "end_date": end_date,
+        "latitude": lat,
+        "longitude": lon,
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
         "daily": DAILY,
         "timezone": TIMEZONE,
     }
-    for att in range(MAX_ATTEMPTS):
-        try:
-            response = req.get(URL_API, params=params, timeout=60)
-        except (req.exceptions.Timeout, req.exceptions.ConnectionError):
-            if att == MAX_ATTEMPTS - 1:
-                raise
-            time.sleep(5 * (att + 1))
-            continue
+    payload = request_open_meteo_json(
+        URL_API,
+        params,
+        timeout=60,
+        max_attempts=MAX_ATTEMPTS,
+        backoff_base_seconds=5.0,
+        http_get=req.get,
+    )
+    daily = extract_daily_block(payload)
 
-        if response.status_code == 429:
-            reason = _reason(response)
-            # Limite par minute : une courte pause suffit. Sinon (heure, jour) : on arrête.
-            if "minute" in reason.lower() and att < MAX_ATTEMPTS - 1:
-                print(f"  429 (minute) : pause de 65 s, tentative {att + 1}/{MAX_ATTEMPTS}")
-                time.sleep(65)
-                continue
-            raise RateLimitError(reason)
+    df = pd.DataFrame(
+        {
+            "commune_code": code,
+            "date": daily["time"],
+            "precipitation_sum": pd.to_numeric(daily["precipitation_sum"], errors="coerce"),
+            "temperature_2m_max": pd.to_numeric(daily["temperature_2m_max"], errors="coerce"),
+        }
+    )
 
-        if response.status_code in (500, 502, 503, 504) and att < MAX_ATTEMPTS - 1:
-            print(f"  http status {response.status_code}, tentative {att + 1}/{MAX_ATTEMPTS}")
-            time.sleep(5 * (att + 1))
-            continue
+    try:
+        df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d").dt.date
+    except (ValueError, TypeError) as exc:
+        raise OpenMeteoDataError(f"Dates invalides reçues pour {code}") from exc
 
-        break
+    if df["date"].duplicated().any():
+        raise OpenMeteoDataError(f"Dates dupliquées reçues pour {code}")
+    if df["date"].tolist() != expected_dates:
+        raise OpenMeteoDataError(
+            f"Série historique incomplète ou désalignée pour {code} : "
+            f"{len(df)} jours reçus au lieu de {expected_days}"
+        )
 
-    response.raise_for_status()
+    if df["precipitation_sum"].isna().any() or df["temperature_2m_max"].isna().any():
+        raise OpenMeteoDataError(f"Valeurs météorologiques manquantes (NULL/NaN) pour {code}")
 
-    df = pd.DataFrame(response.json()["daily"])
-    df.rename(columns={"time": "date"}, inplace=True)
-    df["date"] = pd.to_datetime(df["date"]).dt.date
-    df["commune_code"] = commune_code
+    if (df["precipitation_sum"] < MIN_PRECIP_MM).any():
+        raise OpenMeteoDataError(f"Précipitations négatives détectées pour {code}")
+    if ((df["temperature_2m_max"] < MIN_TEMP_C) | (df["temperature_2m_max"] > MAX_TEMP_C)).any():
+        raise OpenMeteoDataError(f"Températures aberrantes détectées pour {code}")
+
     return df[["commune_code", "date", "precipitation_sum", "temperature_2m_max"]]

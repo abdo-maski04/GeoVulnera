@@ -230,11 +230,8 @@ def daily_health_access_risk():
         from datetime import date
 
         from src.tta_risk.db.database import get_connection
-        from src.tta_risk.scoring.score import (
-            DEFAUTS,
-            charger_config,
-            couleur,
-        )
+        from src.tta_risk.scoring.daily import valider_resultats_risque
+        from src.tta_risk.scoring.score import DEFAUTS, charger_config
 
         issued_on = date.fromisoformat(metadata["issued_on"])
         expected_rows = metadata["total_rows"]
@@ -260,11 +257,15 @@ def daily_health_access_risk():
                     """
                     SELECT commune_code,
                            target_date,
+                           rain_level,
+                           heat_level,
                            danger,
+                           dominant,
                            classe_trajet,
                            score,
                            niveau,
-                           raison
+                           raison,
+                           data_status
                     FROM weather.risk_daily
                     WHERE forecast_issued_on = %s
                     """,
@@ -272,40 +273,21 @@ def daily_health_access_risk():
                 )
                 rows = cursor.fetchall()
 
-        actual_pairs = {
-            (row[0], row[1]) for row in rows
-        }
-
-        missing_pairs = forecast_pairs - actual_pairs
-        unexpected_pairs = actual_pairs - forecast_pairs
-
-        invalid_rows = []
-
-        for row in rows:
-            commune, target_date, danger, classe, score, niveau, raison = row
-
-            if (
-                danger not in (0, 1, 2, 3)
-                or classe not in (1, 2, 3)
-                or score != danger * classe
-                or raison not in ("pluie", "chaleur", "eloignement")
-                or niveau != couleur(score, couleurs)
-            ):
-                invalid_rows.append(row)
+        report = valider_resultats_risque(
+            rows=rows,
+            forecast_pairs=forecast_pairs,
+            expected_rows=expected_rows,
+            couleurs=couleurs,
+        )
 
         logger.info("Expected rows: %s", expected_rows)
-        logger.info("Stored risk rows: %s", len(rows))
-        logger.info("Missing pairs: %s", len(missing_pairs))
-        logger.info("Unexpected pairs: %s", len(unexpected_pairs))
-        logger.info("Invalid risk rows: %s", len(invalid_rows))
+        logger.info("Stored risk rows: %s", report["stored_rows"])
+        logger.info("Status counts: %s", report["counts"])
+        logger.info("Missing pairs: %s", len(report["missing_pairs"]))
+        logger.info("Unexpected pairs: %s", len(report["unexpected_pairs"]))
+        logger.info("Invalid risk rows: %s", len(report["invalid_rows"]))
 
-        if (
-            len(rows) != expected_rows
-            or len(forecast_pairs) != expected_rows
-            or missing_pairs
-            or unexpected_pairs
-            or invalid_rows
-        ):
+        if not report["valid"]:
             raise RuntimeError(
                 "Risk results data quality validation failed"
             )
