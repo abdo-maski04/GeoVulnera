@@ -16,7 +16,9 @@
 | 3 | Établissements de santé | `data/processed/health_facilities_TTA.csv` | 892 × 13 |
 | 4 | Temps de trajet et zones | `data/processed/travel_time_TTA_2024.csv`, `data/processed/access_zones_TTA.csv`, `data/processed/v2/` | 146 × 15 et 146 × 13 |
 | 5 | Météo & seuils *(B)* | `weather.weather_daily`, `weather.thresholds`, `weather.forecast_daily` | voir section 5 |
+ feature/dashboard
 | 6 | Risque quotidien | `weather.risk_daily` (PostgreSQL) | 15 colonnes, voir section 6 |
+ main
 | 7 | Couches SIG et métadonnées *(dashboard)* | `data/processed/{terrain,hydro,hazards}/`, `data/processed/isochrones_*`, `data/metadata/` | couches raster / GeoJSON / CSV |
 
 ---
