@@ -171,16 +171,13 @@ class AppRiskMapTests(unittest.TestCase):
 
         self.assertEqual(list(app.exception), [])
 
-        # Switch to historical full screen SIG view to test its enterprise tabs and controls
+        # Vérifie les 4 vues cartographiques unifiées sans vue redondante
         map_selector = app.radio(key="geovulnera_active_map_selector")
-        if map_selector and len(map_selector.options) >= 4:
-            map_selector.set_value(map_selector.options[3])
-            app.run(timeout=120)
-
-        self.assertEqual(list(app.exception), [])
-        self.assertEqual(len(app.tabs), 2)
-        self.assertGreaterEqual(len(app.selectbox), 5)
-        self.assertGreaterEqual(len(app.checkbox), 12)
+        self.assertIsNotNone(map_selector)
+        self.assertEqual(len(map_selector.options), 4)
+        self.assertIn("🛡️ Carte des risques globaux", map_selector.options)
+        self.assertNotIn("🌐 Vue SIG Plein Écran (Historique)", map_selector.options)
+        self.assertNotIn("⚠️ Carte 2 : Risque & Vulnérabilité Territoriale", map_selector.options)
 
     def test_sidebar_navigation_navigates_to_a_dashboard(self):
         from streamlit.testing.v1 import AppTest

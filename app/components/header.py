@@ -59,10 +59,10 @@ def _global_header(title: str) -> None:
                     " style="
                         width: 100%;
                         padding: 7px 10px;
-                        background: #0D5C75;
+                        background: #1E3A52;
                         color: #FFFFFF;
                         border: none;
-                        border-radius: 6px;
+                        border-radius: 10px;
                         font-weight: 600;
                         cursor: pointer;
                         font-size: 12px;

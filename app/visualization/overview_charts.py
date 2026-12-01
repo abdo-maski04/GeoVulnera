@@ -8,12 +8,13 @@ from typing import Any
 
 import plotly.graph_objects as go
 from config.theme import COLORS, THEME
+from wellnest_theme import WELLNEST_FONT_STACK
 
 CHART_HEIGHT = 250
 LAYOUT_DEFAULTS = {
     "paper_bgcolor": THEME.surface,
     "plot_bgcolor": THEME.surface,
-    "font": {"family": "Inter, Segoe UI, sans-serif", "color": THEME.text, "size": 10},
+    "font": {"family": WELLNEST_FONT_STACK, "color": THEME.text, "size": 10},
     "margin": {"l": 38, "r": 14, "t": 44, "b": 42},
     "showlegend": False,
 }
@@ -119,7 +120,7 @@ def milieu_donut(communes: Iterable[dict[str, Any]]) -> go.Figure:
         height=CHART_HEIGHT,
         margin={"l": 4, "r": 4, "t": 42, "b": 8},
         paper_bgcolor=THEME.surface,
-        font={"family": "Inter, Segoe UI, sans-serif", "color": THEME.text},
+        font={"family": WELLNEST_FONT_STACK, "color": THEME.text},
         showlegend=True,
         legend={
             "orientation": "v",
@@ -255,7 +256,7 @@ def demographic_evolution(communes: Iterable[dict[str, Any]]) -> go.Figure:
         mode="lines+markers",
         line={"color": COLORS["overview_chart"]["secondary"], "width": 3, "shape": "spline"},
         fill="tozeroy",
-        fillcolor="rgba(23,133,130,0.12)",
+        fillcolor="rgba(139, 227, 224, 0.22)",
         marker={"color": COLORS["overview_chart"]["secondary"], "size": 8, "line": {"color": THEME.surface, "width": 2}},
         hovertemplate="%{x}: %{y:,.0f} habitants<extra></extra>",
     ))
@@ -356,7 +357,7 @@ def facilities_by_type(facilities: Iterable[dict[str, Any]]) -> go.Figure:
         height=CHART_HEIGHT,
         margin={"l": 4, "r": 4, "t": 42, "b": 8},
         paper_bgcolor=THEME.surface,
-        font={"family": "Inter, Segoe UI, sans-serif", "color": THEME.text},
+        font={"family": WELLNEST_FONT_STACK, "color": THEME.text},
         showlegend=True,
         legend={
             "orientation": "v",

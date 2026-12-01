@@ -12,60 +12,59 @@ from components.sidebar import DASHBOARDS, NAVIGATION_ICON_SVGS  # noqa: E402
 from components.states import unavailable_state  # noqa: E402
 from config.settings import APP_TITLE, REGION_NAME  # noqa: E402
 from config.theme import APP_CSS, COLORS, THEME  # noqa: E402
+from wellnest_theme import WELLNEST_CSS, WELLNEST_PALETTE  # noqa: E402
 
 
 class AppComponentTests(unittest.TestCase):
     def test_theme_has_centralized_primary_colors(self):
         expected = {
-            "navy": "#0B2235",
-            "navy_dark": "#12364A",
-            "turquoise": "#159B8E",
+            "navy": WELLNEST_PALETTE["navy"],
+            "navy_dark": WELLNEST_PALETTE["navy_soft"],
+            "aqua": WELLNEST_PALETTE["aqua"],
+            "light_aqua": WELLNEST_PALETTE["light_aqua"],
+            "turquoise": WELLNEST_PALETTE["aqua_deep"],
             "blue": "#2878B5",
-            "background": "#F4F6F8",
-            "surface": "#FFFFFF",
-            "text": "#172B3A",
-            "text_muted": "#718096",
-            "border": "#E5EAF0",
+            "background": WELLNEST_PALETTE["page_bg"],
+            "surface": WELLNEST_PALETTE["surface"],
+            "text": WELLNEST_PALETTE["text"],
+            "text_muted": WELLNEST_PALETTE["text_muted"],
+            "border": WELLNEST_PALETTE["border"],
             "green": "#27966F",
             "orange": "#E5A13A",
             "red": "#CE5252",
-            "grey": "#DCE3E9",
+            "grey": WELLNEST_PALETTE["border"],
         }
         for name, value in expected.items():
             self.assertEqual(getattr(THEME, name), value)
-        self.assertIn("--tta-navy", APP_CSS)
-        self.assertIn("--tta-navy-secondary", APP_CSS)
+        self.assertIn("--wn-navy", APP_CSS)
+        self.assertIn("--wn-aqua", APP_CSS)
+        self.assertIn("Plus Jakarta Sans", WELLNEST_CSS)
 
     def test_milieu_colors_exist_for_three_categories(self):
         self.assertEqual(COLORS["milieu"], {
-            "Urbain": "#279B91",
-            "Mixte": "#E6AD55",
-            "Rural": "#648BB8",
+            "Urbain": WELLNEST_PALETTE["navy"],
+            "Mixte": WELLNEST_PALETTE["aqua_deep"],
+            "Rural": WELLNEST_PALETTE["aqua"],
         })
         self.assertEqual(COLORS["risk_milieu"], {
-            "Urbain": "#3B82F6",
-            "Mixte": "#10B981",
-            "Rural": "#F59E0B",
+            "Urbain": WELLNEST_PALETTE["navy"],
+            "Mixte": WELLNEST_PALETTE["aqua_deep"],
+            "Rural": WELLNEST_PALETTE["aqua"],
             "Non assigné": "#94A3B8",
         })
-        self.assertIn("#0A3642", APP_CSS)
-        self.assertIn("#E2E8F0", APP_CSS)
+        self.assertIn("#EAEEF1", APP_CSS)
+        self.assertIn("#1E3A52", APP_CSS)
+        self.assertIn("#8BE3E0", APP_CSS)
+        self.assertIn("#D9F5F3", APP_CSS)
+        self.assertIn(".tta-sidebar-navy-card", APP_CSS)
+        self.assertIn('[data-baseweb="tab"]', APP_CSS)
         self.assertIn('header[data-testid="stHeader"]', APP_CSS)
-        self.assertIn("height: 0 !important", APP_CSS)
-        self.assertIn("min-height: 0 !important", APP_CSS)
         self.assertIn('[data-testid="stToolbar"]', APP_CSS)
         self.assertIn('[data-testid="stDecoration"]', APP_CSS)
         self.assertIn("#MainMenu", APP_CSS)
         self.assertIn('[data-testid="collapsedControl"]', APP_CSS)
-        self.assertIn('[data-testid="stIconMaterial"]', APP_CSS)
         self.assertIn('button[aria-label="Expand sidebar"]', APP_CSS)
-        self.assertIn("[data-stale=\"true\"]", APP_CSS)
-        self.assertIn("background-color: #F4F7F9 !important", APP_CSS)
-        self.assertIn("background: #FFFFFF !important", APP_CSS)
-        self.assertIn("background: #0D5C75 !important", APP_CSS)
-        self.assertIn("color: #334155 !important", APP_CSS)
-        self.assertIn("stroke: #FFFFFF !important", APP_CSS)
-        self.assertIn("padding-top: 0 !important", APP_CSS)
+        self.assertIn('[data-stale="true"]', APP_CSS)
 
     def test_facility_colors_do_not_represent_risk(self):
         self.assertIn("hospital", COLORS["facility"])

@@ -17,7 +17,6 @@ from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
-from config.theme import THEME
 from shapely.geometry import shape
 from weather_data_loader import (
     HEAT_DISCRETE_COLORS,
@@ -27,6 +26,7 @@ from weather_data_loader import (
     TEMP_WIND_PALETTE,
     UNAVAILABLE_COLOR,
 )
+from wellnest_theme import WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 ANALYSIS_MODES: tuple[tuple[str, str], ...] = (
     ("operational", "🎯 Vue Opérationnelle"),
@@ -831,16 +831,16 @@ def compute_data_quality_summary(
 def _styled_plotly_fig(title: str, *, height: int = 270) -> go.Figure:
     fig = go.Figure()
     fig.update_layout(
-        title={"text": title, "x": 0.01, "xanchor": "left", "font": {"size": 13, "color": THEME.text}},
+        title={"text": title, "x": 0.01, "xanchor": "left", "font": {"size": 13, "color": WELLNEST_PALETTE["text"]}},
         height=height,
-        paper_bgcolor=THEME.surface,
-        plot_bgcolor="#F8FAFC",
-        font={"family": "Inter, Segoe UI, sans-serif", "color": THEME.text, "size": 11},
+        paper_bgcolor=WELLNEST_PALETTE["surface"],
+        plot_bgcolor=WELLNEST_PALETTE["surface"],
+        font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
         margin={"l": 42, "r": 18, "t": 44, "b": 40},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
-    fig.update_xaxes(gridcolor=THEME.border, zeroline=False)
-    fig.update_yaxes(gridcolor=THEME.border, zeroline=False)
+    fig.update_xaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+    fig.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
     return fig
 
 

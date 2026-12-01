@@ -1,8 +1,12 @@
 """Module SIG Météo & Vulnérabilité — GeoVulnera TTA.
 
-Trois vues thématiques (Carte Pluie, Carte Température, Carte Risque Combiné),
-tiroir gauche 280px à accordéons, actions haut-droite, contrôles blancs bas-gauche,
-timeline flottante bas-centre et légende sombre bas-droite (#0F172A).
+Réorganisation harmonisée Wellnest :
+- Barre de contrôle compacte en haut (type de carte, commune, réinitialisation)
+- Bandeau KPI sobre (affiche « — » en gris sans message d'erreur lorsque vide)
+- Trois onglets : « Vue cartographique », « Vue analytique », « Alertes »
+- Vue cartographique : accordéon de couches replié par défaut (1 section ouverte à la fois,
+  couches sans données grisées/désactivées), carte centrale (~50% largeur) avec légende
+  unique intégrée en bas à droite, alertes et « Risque combiné et population » à droite.
 """
 
 from __future__ import annotations
@@ -16,15 +20,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from branca.element import MacroElement
-from components.kpi_card import kpi_row
 from components.states import empty_state
 from components.table_card import table_card
 from jinja2 import Template
 from map_utils import BASE_MAP_CONFIGS, geojson_bounds, render_map
 from weather_analytics import (
-    ANALYSIS_MODE_KEYS,
-    ANALYSIS_MODE_LABELS,
-    ANALYSIS_MODES,
     build_alert_center_rows,
     build_combined_score_distribution_figure,
     build_commune_comparison_figure,
@@ -52,6 +52,7 @@ from weather_data_loader import (
     join_weather_to_geojson,
 )
 from weather_pdf_report import generate_weather_pdf_report
+from wellnest_theme import WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 WEATHER_VIEWS = [
     ("rain", "🌧️ Carte Pluie"),
@@ -97,7 +98,7 @@ def _fmt_num(value: Any, decimals: int = 1, unit: str = "") -> str:
 
 
 def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
-    """Construit le HTML de la légende horizontale sombre (#0F172A) pour le bas-droite."""
+    """Construit la légende unique intégrée bas-droite de la carte météo."""
     title = html.escape(str(legend_info.get("title") or "Couche Météo"))
     unit = html.escape(str(legend_info.get("unit") or ""))
     palette = legend_info.get("palette") or list(RAIN_RISK_PALETTE)
@@ -115,7 +116,7 @@ def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
             "<span>3–4 (Orange)</span><span>6–9 (Rouge)</span>"
         )
     elif mode == "discrete":
-        ticks_html = "<span>0 (Sous P65)</span><span>1 (≥ P65)</span><span>2 (≥ P80)</span><span>3 (≥ P90)</span>"
+        ticks_html = "<span>0 (&lt;P65)</span><span>1 (≥P65)</span><span>2 (≥P80)</span><span>3 (≥P90)</span>"
     elif mode == "continuous" and layer_id is not None:
         mid = (vmin + vmax) / 2.0
         ticks_html = (
@@ -127,15 +128,15 @@ def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
         ticks_html = "<span>Aucune couche active</span>"
 
     return (
-        "<div class='tta-wx-dark-legend' style='background:#0F172A;color:#F8FAFC;"
-        "padding:10px 14px;border-radius:10px;min-width:255px;max-width:320px;"
-        "border:1px solid rgba(148,163,184,0.28);box-shadow:0 8px 22px rgba(15,23,42,0.35);"
-        "font-family:Inter,Segoe UI,sans-serif;'>"
+        "<div class='tta-wx-dark-legend' style='background:#1E3A52;color:#FFFFFF;"
+        "padding:10px 14px;border-radius:14px;min-width:250px;max-width:310px;"
+        "border:1px solid rgba(139,227,224,0.35);box-shadow:0 8px 22px rgba(30,58,82,0.32);"
+        f"font-family:{WELLNEST_FONT_STACK};'>"
         f"<div style='font-size:11px;font-weight:700;letter-spacing:0.2px;margin-bottom:6px;'>{title}</div>"
         f"<div style='height:9px;border-radius:999px;background:linear-gradient(to right,{grad});margin-bottom:5px;'></div>"
-        f"<div style='display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#CBD5E1;margin-bottom:6px;'>{ticks_html}</div>"
-        "<div style='display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#94A3B8;"
-        "border-top:1px solid rgba(148,163,184,0.2);padding-top:5px;'>"
+        f"<div style='display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#D9F5F3;margin-bottom:6px;'>{ticks_html}</div>"
+        "<div style='display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#CBD5E1;"
+        "border-top:1px solid rgba(255,255,255,0.16);padding-top:5px;'>"
         f"<span><i style='display:inline-block;width:9px;height:9px;border-radius:2px;background:{UNAVAILABLE_COLOR};"
         "margin-right:5px;vertical-align:middle;'></i>Indisponible / Insuffisant</span>"
         f"<span>{unavail_count} / 146</span>"
@@ -153,9 +154,11 @@ def _commune_popup_html(props: dict[str, Any]) -> str:
     status = _safe_text(props.get("data_status"), "DATA_UNAVAILABLE")
 
     status_badge_color = (
-        "#16A34A" if status == "DATA_AVAILABLE"
-        else "#D97706" if status == "DATA_INSUFFICIENT"
-        else "#64748B"
+        "#27966F"
+        if status == "DATA_AVAILABLE"
+        else "#E5A13A"
+        if status == "DATA_INSUFFICIENT"
+        else UNAVAILABLE_COLOR
     )
 
     precip_txt = _fmt_num(props.get("precip_mm"), 1, "mm")
@@ -186,26 +189,26 @@ def _commune_popup_html(props: dict[str, Any]) -> str:
     classe_txt = f"Classe {props.get('classe_trajet')}" if props.get("classe_trajet") is not None else "Indisponible"
 
     return (
-        "<div style='font-family:Inter,Segoe UI,sans-serif;min-width:270px;color:#0F172A;'>"
+        f"<div style='font-family:{WELLNEST_FONT_STACK};min-width:270px;color:#1B2B3A;'>"
         "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:8px;"
-        "border-bottom:1px solid #E2E8F0;padding-bottom:6px;margin-bottom:6px;'>"
-        f"<div><div style='font-weight:750;font-size:13px;'>{name}</div>"
-        f"<div style='font-size:11px;color:#64748B;'>{code} · {province} ({milieu})</div></div>"
-        f"<span style='background:{status_badge_color};color:#FFF;padding:2px 7px;border-radius:999px;"
+        "border-bottom:1px solid #E6EBEF;padding-bottom:6px;margin-bottom:6px;'>"
+        f"<div><div style='font-weight:700;font-size:13px;'>{name}</div>"
+        f"<div style='font-size:11px;color:#7C8B99;'>{code} · {province} ({milieu})</div></div>"
+        f"<span style='background:{status_badge_color};color:#FFF;padding:2px 8px;border-radius:999px;"
         f"font-size:10px;font-weight:700;white-space:nowrap;'>{status}</span></div>"
-        f"<div style='font-size:11px;color:#475569;margin-bottom:6px;'>"
+        f"<div style='font-size:11px;color:#7C8B99;margin-bottom:6px;'>"
         f"<b>Date prévue :</b> {target_date} · <b>Émise :</b> {issued_on}</div>"
         "<table style='width:100%;font-size:11.5px;border-collapse:collapse;'>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Pluie prévue</td><td style='text-align:right;font-weight:600;'>{precip_txt}</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Seuils pluie (P65/80/90)</td><td style='text-align:right;'>{rain_thr_txt}</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Tmax prévue (Δ24h)</td><td style='text-align:right;font-weight:600;'>{tmax_txt} ({delta_txt})</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Seuils chaleur (P65/80/90)</td><td style='text-align:right;'>{heat_thr_txt}</td></tr>"
-        f"<tr><td style='color:#64748B;padding:4px 0 2px;border-top:1px dotted #E2E8F0;'><b>Danger météo</b></td>"
-        f"<td style='text-align:right;font-weight:700;padding-top:4px;border-top:1px dotted #E2E8F0;'>{danger_txt}</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'><b>Score global (Météo×Trajet)</b></td>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Pluie prévue</td><td style='text-align:right;font-weight:600;'>{precip_txt}</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Seuils pluie (P65/80/90)</td><td style='text-align:right;'>{rain_thr_txt}</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Tmax prévue (Δ24h)</td><td style='text-align:right;font-weight:600;'>{tmax_txt} ({delta_txt})</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Seuils chaleur (P65/80/90)</td><td style='text-align:right;'>{heat_thr_txt}</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:4px 0 2px;border-top:1px dotted #E6EBEF;'><b>Danger météo</b></td>"
+        f"<td style='text-align:right;font-weight:700;padding-top:4px;border-top:1px dotted #E6EBEF;'>{danger_txt}</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'><b>Score global (Météo×Trajet)</b></td>"
         f"<td style='text-align:right;font-weight:700;'>{score_txt}</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Accessibilité ORS v2</td><td style='text-align:right;'>{temps_txt} ({classe_txt})</td></tr>"
-        f"<tr><td style='color:#64748B;padding:2px 0;'>Raison dominante (D-018)</td><td style='text-align:right;'>{raison_txt}</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Accessibilité ORS v2</td><td style='text-align:right;'>{temps_txt} ({classe_txt})</td></tr>"
+        f"<tr><td style='color:#7C8B99;padding:2px 0;'>Raison dominante (D-018)</td><td style='text-align:right;'>{raison_txt}</td></tr>"
         "</table></div>"
     )
 
@@ -216,7 +219,7 @@ def _add_weather_map_hud(
     full_bounds: list[list[float]],
     base_layers: dict[str, Any],
 ) -> None:
-    """Ajoute les contrôles blancs (bas-gauche) et la légende sombre (bas-droite)."""
+    """Ajoute les contrôles blancs (bas-gauche) et la légende unique intégrée (bas-droite)."""
     legend_html = build_dark_legend_html(legend_info)
     map_var = folium_map.get_name()
     light_var = base_layers["light"].get_name() if "light" in base_layers else ""
@@ -235,8 +238,8 @@ def _add_weather_map_hud(
                 <style>
                 .tta-wx-ctrl-stack {{
                     position: fixed;
-                    bottom: 22px;
-                    left: 16px;
+                    bottom: 18px;
+                    left: 14px;
                     z-index: 9999;
                     display: flex;
                     flex-direction: column;
@@ -246,32 +249,31 @@ def _add_weather_map_hud(
                     width: 34px;
                     height: 34px;
                     background: #FFFFFF;
-                    color: #1E293B;
-                    border: 1px solid #CBD5E1;
-                    border-radius: 8px;
+                    color: #1E3A52;
+                    border: 1px solid #E6EBEF;
+                    border-radius: 10px;
                     display: flex;
                     align-items: center;
                     justify-content: center;
                     font-size: 15px;
                     font-weight: 700;
                     cursor: pointer;
-                    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+                    box-shadow: 0 2px 8px rgba(30, 58, 82, 0.14);
                 }}
                 .tta-wx-ctrl-btn:hover {{
-                    background: #F8FAFC;
-                    color: #0284C7;
+                    background: #D9F5F3;
+                    color: #1E3A52;
                 }}
                 .tta-wx-legend-wrap {{
                     position: fixed;
-                    bottom: 22px;
-                    right: 16px;
+                    bottom: 18px;
+                    right: 14px;
                     z-index: 9999;
                 }}
                 </style>
                 <div class="tta-wx-ctrl-stack">
                     <button type="button" class="tta-wx-ctrl-btn" title="Changer le fond de carte" onclick="ttaWxCycleBasemap()">🗂️</button>
                     <button type="button" class="tta-wx-ctrl-btn" title="Réinitialiser l'emprise TTA" onclick="ttaWxResetExtent()">⌖</button>
-                    <button type="button" id="tta-wx-locate-btn" class="tta-wx-ctrl-btn" title="Ma position (si disponible)" style="display:none;" onclick="ttaWxLocate()">◎</button>
                     <button type="button" class="tta-wx-ctrl-btn" title="Zoom avant" onclick="{map_var}.zoomIn()">+</button>
                     <button type="button" class="tta-wx-ctrl-btn" title="Zoom arrière" onclick="{map_var}.zoomOut()">−</button>
                 </div>
@@ -280,12 +282,6 @@ def _add_weather_map_hud(
                 </div>
                 {{% endmacro %}}
                 {{% macro script(this, kwargs) %}}
-                (function() {{
-                    var locateBtn = document.getElementById('tta-wx-locate-btn');
-                    if (locateBtn && typeof navigator !== 'undefined' && navigator.geolocation && window.isSecureContext) {{
-                        locateBtn.style.display = 'flex';
-                    }}
-                }})();
                 var _ttaWxBaseKeys = ['light', 'satellite', 'dark', 'terrain'];
                 var _ttaWxBaseIdx = 0;
                 function ttaWxCycleBasemap() {{
@@ -305,12 +301,6 @@ def _add_weather_map_hud(
                 }}
                 function ttaWxResetExtent() {{
                     {map_var}.fitBounds([[{sw_lat}, {sw_lon}], [{ne_lat}, {ne_lon}]], {{padding: [20, 20]}});
-                }}
-                function ttaWxLocate() {{
-                    if (!navigator.geolocation) return;
-                    navigator.geolocation.getCurrentPosition(function(pos) {{
-                        {map_var}.setView([pos.coords.latitude, pos.coords.longitude], 11);
-                    }});
                 }}
                 {{% endmacro %}}
                 """
@@ -334,7 +324,7 @@ def build_weather_folium_map(
         zoom_start=8,
         tiles=None,
         zoom_control=False,
-        control_scale=True,
+        control_scale=False,
     )
 
     base_layers: dict[str, Any] = {}
@@ -352,7 +342,6 @@ def build_weather_folium_map(
         layer.add_to(folium_map)
         base_layers[key] = layer
 
-    # Préparer popup HTML et style par entité
     for feature in enriched_geojson.get("features", []):
         props = feature["properties"]
         props["_popup_html"] = _commune_popup_html(props)
@@ -364,17 +353,17 @@ def build_weather_folium_map(
         is_target = target_commune_code and props.get("commune_code") == target_commune_code
         return {
             "fillColor": props.get("_fill_color", UNAVAILABLE_COLOR),
-            "fillOpacity": 0.72,
-            "color": "#0B2235" if is_target else border_color,
-            "weight": 2.6 if is_target else 1.25,
+            "fillOpacity": 0.76,
+            "color": WELLNEST_PALETTE["navy"] if is_target else border_color,
+            "weight": 2.8 if is_target else 1.2,
             "opacity": 0.95,
         }
 
     def highlight_fn(_feature: dict[str, Any]) -> dict[str, Any]:
         return {
             "weight": 2.4,
-            "color": "#0B2235",
-            "fillOpacity": 0.84,
+            "color": WELLNEST_PALETTE["navy"],
+            "fillOpacity": 0.86,
         }
 
     folium.GeoJson(
@@ -394,7 +383,6 @@ def build_weather_folium_map(
         ),
     ).add_to(folium_map)
 
-    # Couche réelle d'aléa inondation ABHL / réseau hydrographique si activée
     if show_flood_overlay and aux_layers:
         hydro_gj = aux_layers.get("hydro_rivers_geojson")
         if hydro_gj and hydro_gj.get("features"):
@@ -453,14 +441,9 @@ def _init_weather_session_state(dataset: dict[str, Any]) -> None:
     if pending_target is not None:
         st.session_state["wm_target_commune"] = pending_target
 
-    pending_mode = st.session_state.pop("wm_pending_analysis_mode", None)
-    if pending_mode in ANALYSIS_MODE_LABELS:
-        st.session_state["wm_analysis_mode"] = pending_mode
-
     st.session_state.setdefault("wm_view", "rain")
-    st.session_state.setdefault("wm_analysis_mode", "operational")
     st.session_state.setdefault("wm_layer_search", "")
-    st.session_state.setdefault("wm_drawer_tab", "Couches Météo")
+    st.session_state.setdefault("wm_open_accordion", None)  # Replié par défaut, 1 seule section ouverte
     st.session_state.setdefault("wm_target_commune", "Toutes les communes")
     st.session_state.setdefault("wm_basemap", "light")
     st.session_state.setdefault("wm_playing", False)
@@ -479,7 +462,6 @@ def _init_weather_session_state(dataset: dict[str, Any]) -> None:
     else:
         st.session_state["wm_selected_date"] = None
 
-    # Initialiser l'état des cases selon la disponibilité réelle
     for spec in LAYER_SPECS:
         key = f"wm_chk_{spec.layer_id}"
         is_enabled = availability[spec.layer_id]["enabled"]
@@ -491,9 +473,12 @@ def _init_weather_session_state(dataset: dict[str, Any]) -> None:
             st.session_state[key] = False
 
 
-def _clear_weather_layers() -> None:
+def _reset_weather_controls() -> None:
     for spec in LAYER_SPECS:
         st.session_state[f"wm_chk_{spec.layer_id}"] = False
+    st.session_state["wm_target_commune"] = "Toutes les communes"
+    st.session_state["wm_layer_search"] = ""
+    st.session_state["wm_open_accordion"] = None
 
 
 def _apply_view_default_layers(view_id: str, availability: dict[str, dict[str, Any]]) -> None:
@@ -507,7 +492,6 @@ def _apply_view_default_layers(view_id: str, availability: dict[str, dict[str, A
 
 
 def _pick_active_commune_layer(view_id: str, availability: dict[str, dict[str, Any]]) -> str | None:
-    # Préférer la couche active correspondant à la vue courante, sinon toute couche communale cochée
     view_priority = [s.layer_id for s in LAYER_SPECS if s.view_id == view_id and s.mode != "overlay"]
     other_layers = [s.layer_id for s in LAYER_SPECS if s.view_id != view_id and s.mode != "overlay"]
     for layer_id in [*view_priority, *other_layers]:
@@ -518,479 +502,92 @@ def _pick_active_commune_layer(view_id: str, availability: dict[str, dict[str, A
 
 def _forecast_horizon_label(selected_date: str | None, issued_on: str | None) -> str:
     if not selected_date:
-        return "Aucune date disponible"
+        return "Aucune date active"
     if not issued_on:
-        return f"Date prévue : {selected_date}"
+        return f"Date : {selected_date}"
     try:
         delta = (date.fromisoformat(selected_date) - date.fromisoformat(issued_on)).days
         horizon = f"J+{delta}" if delta > 0 else ("J" if delta == 0 else f"J{delta}")
     except ValueError:
         horizon = "Prévision"
-    return f"{selected_date} ({horizon} · émise le {issued_on})"
-
-
-def render_weather_vulnerability_map(
-    communes: list[dict[str, Any]] | None = None,
-    commune_geojson: dict[str, Any] | None = None,
-    facilities: list[dict[str, Any]] | None = None,
-    *,
-    dataset: dict[str, Any] | None = None,
-) -> None:
-    """Rend la section complète Weather & Vulnerability dans le dashboard GeoVulnera TTA."""
-    del facilities  # Non requis sur la vue météo
-    if dataset is None:
-        dataset = get_weather_gis_dataset()
-
-    _init_weather_session_state(dataset)
-    availability = dataset["layer_availability"]
-
-    # Styles locaux préservant la charte GeoVulnera TTA
-    st.markdown(
-        """
-        <style>
-        .st-key-wm_left_drawer {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 14px;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-            min-width: 265px;
-            max-width: 295px;
-        }
-        .wm-drawer-title {
-            font-size: 12px;
-            font-weight: 800;
-            letter-spacing: 0.5px;
-            color: #0F172A;
-            margin-bottom: 8px;
-        }
-        .wm-counter-pill {
-            display: inline-block;
-            background: #EFF6FF;
-            color: #0D5C75;
-            border: 1px solid #BFDBFE;
-            border-radius: 999px;
-            padding: 2px 9px;
-            font-size: 11px;
-            font-weight: 700;
-            margin: 6px 0 8px;
-        }
-        .st-key-wm_timeline_card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 999px;
-            padding: 6px 16px;
-            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
-            margin-top: 6px;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # 1. Barre supérieure : 3 vues météo + actions flottantes haut-droite
-    col_views, col_vues, col_clear, col_target = st.columns([2.2, 1.0, 0.55, 1.35], vertical_alignment="center")
-
-    with col_views:
-        current_view_label = VIEW_KEY_TO_LABEL[st.session_state["wm_view"]]
-        picked_view_label = st.radio(
-            "Vue Météo :",
-            [label for _, label in WEATHER_VIEWS],
-            index=[label for _, label in WEATHER_VIEWS].index(current_view_label),
-            horizontal=True,
-            label_visibility="collapsed",
-            key="wm_view_radio",
-        )
-        picked_view = VIEW_OPTION_TO_KEY[picked_view_label]
-        if picked_view != st.session_state["wm_view"]:
-            st.session_state["wm_view"] = picked_view
-            _apply_view_default_layers(picked_view, availability)
-            st.rerun()
-
-    with col_vues:
-        vue_choice = st.selectbox(
-            "Vues",
-            ["Carte Météo", "Carte Sanitaire", "Carte Risques"],
-            index=0,
-            label_visibility="collapsed",
-            key="wm_top_vues_select",
-        )
-        if vue_choice == "Carte Sanitaire":
-            st.session_state["geovulnera_active_map_selector"] = (
-                "🏥 Carte 1 : Sanitaire & Démographique (RSC-TTA)"
-            )
-            st.rerun()
-        elif vue_choice == "Carte Risques":
-            st.session_state["geovulnera_active_map_selector"] = (
-                "⚠️ Carte 2 : Risque & Vulnérabilité Territoriale"
-            )
-            st.rerun()
-
-    with col_clear:
-        st.button(
-            "Effacer",
-            key="wm_btn_clear",
-            on_click=_clear_weather_layers,
-            use_container_width=True,
-            help="Réinitialiser les couches météo actives",
-        )
-
-    commune_list = communes or dataset["communes"]
-    commune_choices = ["Toutes les communes"] + [
-        f"{c['name_fr']} ({c['province']}) — {c['commune_code']}"
-        for c in sorted(commune_list, key=lambda x: str(x.get("name_fr", "")))
-    ]
-    with col_target:
-        selected_target = st.selectbox(
-            "+ Cibler une commune",
-            commune_choices,
-            index=commune_choices.index(st.session_state["wm_target_commune"])
-            if st.session_state["wm_target_commune"] in commune_choices
-            else 0,
-            label_visibility="collapsed",
-            key="wm_target_commune",
-        )
-    target_code = (
-        selected_target.split("—")[-1].strip()
-        if selected_target != "Toutes les communes"
-        else None
-    )
-
-    # 2. Alerte transparente si PostgreSQL vide ou inaccessible
-    src_status = dataset["source_status"]
-    if src_status == "DB_UNAVAILABLE":
-        st.info(
-            "⏳ **Données météorologiques en attente (PostgreSQL non connecté) :** "
-            "les 146 communes sont affichées en gris neutre et les couches Open-Meteo dynamiques "
-            "sont désactivées. Les couches statiques documentées (aléa inondation ABHL / hydrographie) "
-            "restent consultables sans fabrication de prévisions."
-        )
-    elif src_status == "EMPTY":
-        st.info(
-            "⏳ **Aucune prévision ni score quotidien enregistré dans PostgreSQL :** "
-            "exécutez le pipeline Open-Meteo / Airflow (`forecast_loader` + `run_risk_daily`) "
-            "pour activer les cartes dynamiques J à J+2."
-        )
-
-    # Calcul analytique unifié pour la date active (jamais de valeurs simulées ni NULL -> 0)
-    selected_date = st.session_state.get("wm_selected_date")
-    df_date = build_date_commune_dataframe(dataset, selected_date)
-    kpis = compute_weather_kpis(dataset, df_date, selected_date)
-    distributions = compute_distributions_and_top10(df_date)
-    spatial_summary = compute_spatial_hotspots_and_territorial_summary(df_date)
-    alerts_df = build_alert_center_rows(df_date, selected_date)
-    quality = compute_data_quality_summary(dataset, df_date, selected_date)
-
-    # Sélecteur des 3 modes d'analyse
-    col_mode, col_meta = st.columns([2.2, 1.5], vertical_alignment="center")
-    with col_mode:
-        current_mode = st.session_state.get("wm_analysis_mode", "operational")
-        current_mode_label = ANALYSIS_MODE_LABELS.get(current_mode, ANALYSIS_MODES[0][1])
-        picked_mode_label = st.radio(
-            "Mode d'analyse :",
-            [label for _, label in ANALYSIS_MODES],
-            index=[label for _, label in ANALYSIS_MODES].index(current_mode_label),
-            horizontal=True,
-            label_visibility="collapsed",
-            key="wm_analysis_mode_radio",
-        )
-        picked_mode = ANALYSIS_MODE_KEYS[picked_mode_label]
-        if picked_mode != current_mode:
-            st.session_state["wm_analysis_mode"] = picked_mode
-            st.rerun()
-    with col_meta:
-        horizon_text = _forecast_horizon_label(selected_date, dataset.get("forecast_issued_on"))
-        st.markdown(
-            f"<div style='text-align:right;font-size:12px;color:#475569;font-weight:600;'>"
-            f"Source : Prévisions Open-Meteo · {html.escape(horizon_text)}</div>",
-            unsafe_allow_html=True,
-        )
-
-    _render_weather_kpi_strip(kpis, quality)
-
-    active_mode = st.session_state.get("wm_analysis_mode", "operational")
-    if active_mode == "analytical":
-        _render_compact_date_bar(dataset, selected_date)
-        _render_analytical_mode(
-            dataset=dataset,
-            df_date=df_date,
-            kpis=kpis,
-            distributions=distributions,
-            spatial_summary=spatial_summary,
-            alerts_df=alerts_df,
-            selected_date=selected_date,
-        )
-        return
-
-    if active_mode == "detailed":
-        _render_compact_date_bar(dataset, selected_date)
-        _render_detailed_mode(
-            dataset=dataset,
-            df_date=df_date,
-            kpis=kpis,
-            distributions=distributions,
-            spatial_summary=spatial_summary,
-            quality=quality,
-            selected_date=selected_date,
-            commune_choices=commune_choices,
-        )
-        return
-
-    # 3. Mode Opérationnel : Tiroir gauche 280px + Carte interactive + Timeline
-    col_drawer, col_workspace = st.columns([0.92, 2.78], gap="medium")
-
-    with col_drawer:
-        with st.container(key="wm_left_drawer"):
-            st.markdown(
-                "<div class='wm-drawer-title'>COUCHES MÉTÉO & TERRITOIRE</div>",
-                unsafe_allow_html=True,
-            )
-            search_query = st.text_input(
-                "Rechercher",
-                placeholder="Rechercher une couche météo...",
-                label_visibility="collapsed",
-                key="wm_layer_search",
-            ).strip().casefold()
-
-            drawer_tab = st.radio(
-                "Onglet tiroir",
-                ["Couches Météo", "Communes (146)"],
-                horizontal=True,
-                label_visibility="collapsed",
-                key="wm_drawer_tab",
-            )
-
-            active_count = sum(
-                1
-                for spec in LAYER_SPECS
-                if availability[spec.layer_id]["enabled"]
-                and st.session_state.get(f"wm_chk_{spec.layer_id}")
-            )
-            st.markdown(
-                f"<div class='wm-counter-pill'>{active_count} couche(s) active(s)</div>",
-                unsafe_allow_html=True,
-            )
-
-            if drawer_tab == "Couches Météo":
-                for cat_name, cat_count in CATEGORY_ORDER:
-                    specs_in_cat = [
-                        s
-                        for s in LAYER_SPECS
-                        if s.category == cat_name
-                        and (not search_query or search_query in s.label.casefold() or search_query in cat_name.casefold())
-                    ]
-                    if search_query and not specs_in_cat:
-                        continue
-                    with st.expander(f"{cat_name} ({cat_count})", expanded=True):
-                        for spec in specs_in_cat:
-                            avail = availability[spec.layer_id]
-                            st.checkbox(
-                                spec.label,
-                                key=f"wm_chk_{spec.layer_id}",
-                                disabled=not avail["enabled"],
-                                help=spec.description if avail["enabled"] else DISABLED_LAYER_TOOLTIP,
-                            )
-            else:
-                date_records = dataset["records_by_date"].get(st.session_state.get("wm_selected_date") or "", {})
-                matching = [
-                    c
-                    for c in sorted(commune_list, key=lambda x: str(x.get("name_fr", "")))
-                    if not search_query
-                    or search_query in str(c.get("name_fr", "")).casefold()
-                    or search_query in str(c.get("commune_code", "")).casefold()
-                    or search_query in str(c.get("province", "")).casefold()
-                ]
-                st.caption(f"{len(matching)} / 146 communes affichées")
-                if matching:
-                    pick_labels = [
-                        f"{c['name_fr']} ({c['commune_code']}) — "
-                        f"{(date_records.get(c['commune_code']) or {}).get('data_status', 'INDISPONIBLE')}"
-                        for c in matching[:40]
-                    ]
-                    chosen = st.selectbox(
-                        "Sélectionner une commune :",
-                        pick_labels,
-                        key="wm_drawer_commune_pick",
-                    )
-                    if st.button("Zoomer sur la commune", key="wm_btn_zoom_commune", use_container_width=True):
-                        chosen_code = chosen.split("(")[-1].split(")")[0].strip()
-                        match_opt = next((opt for opt in commune_choices if opt.endswith(chosen_code)), None)
-                        if match_opt:
-                            st.session_state["wm_pending_target_commune"] = match_opt
-                            st.rerun()
-
-    # 4. Préparation et rendu de la carte + timeline flottante
-    active_view = st.session_state["wm_view"]
-    active_commune_layer = _pick_active_commune_layer(active_view, availability)
-    show_flood_overlay = bool(
-        availability["rain_flood"]["enabled"] and st.session_state.get("wm_chk_rain_flood")
-    )
-    selected_date = st.session_state.get("wm_selected_date")
-
-    enriched_geojson, legend_info = join_weather_to_geojson(
-        dataset,
-        selected_date,
-        active_commune_layer,
-    )
-    # Si seule la couche inondation est cochée, titrer la légende en conséquence
-    if active_commune_layer is None and show_flood_overlay:
-        flood_spec = LAYER_SPEC_BY_ID["rain_flood"]
-        legend_info = {
-            **legend_info,
-            "layer_id": "rain_flood",
-            "title": flood_spec.label,
-            "unit": flood_spec.unit,
-            "palette": list(RAIN_RISK_PALETTE),
-            "mode": "discrete",
-        }
-
-    with col_workspace:
-        folium_map = build_weather_folium_map(
-            enriched_geojson,
-            legend_info,
-            aux_layers=dataset["aux_layers"],
-            show_flood_overlay=show_flood_overlay,
-            target_commune_code=target_code,
-            basemap_key=st.session_state["wm_basemap"],
-        )
-        render_map(
-            folium_map,
-            height=585,
-            key="weather_vulnerability_folium_map",
-            returned_objects=[],
-        )
-
-        # Timeline flottante bas-centre limitée aux dates réellement chargées
-        with st.container(key="wm_timeline_card"):
-            dates = dataset.get("dates", [])
-            if dates:
-                cur_idx = dates.index(selected_date) if selected_date in dates else 0
-                c_prev, c_play, c_next, c_slider, c_badge = st.columns(
-                    [0.45, 0.5, 0.45, 2.2, 1.8], vertical_alignment="center"
-                )
-                with c_prev:
-                    if st.button("◀", key="wm_tl_prev", disabled=(cur_idx == 0), use_container_width=True):
-                        st.session_state["wm_pending_date"] = dates[max(0, cur_idx - 1)]
-                        st.rerun()
-                with c_play:
-                    play_lbl = "⏸" if st.session_state["wm_playing"] else "▶"
-                    if st.button(
-                        play_lbl,
-                        key="wm_tl_play",
-                        disabled=(len(dates) < 2),
-                        use_container_width=True,
-                        help="Lire / mettre en pause la séquence des dates disponibles",
-                    ):
-                        st.session_state["wm_playing"] = not st.session_state["wm_playing"]
-                        if st.session_state["wm_playing"] and len(dates) >= 2:
-                            st.session_state["wm_pending_date"] = dates[(cur_idx + 1) % len(dates)]
-                        st.rerun()
-                with c_next:
-                    if st.button(
-                        "▶|",
-                        key="wm_tl_next",
-                        disabled=(cur_idx >= len(dates) - 1),
-                        use_container_width=True,
-                    ):
-                        st.session_state["wm_pending_date"] = dates[min(len(dates) - 1, cur_idx + 1)]
-                        st.rerun()
-                with c_slider:
-                    picked_date = st.select_slider(
-                        "Date prévue",
-                        options=dates,
-                        value=dates[cur_idx],
-                        label_visibility="collapsed",
-                        key="wm_date_slider",
-                    )
-                    if picked_date != selected_date:
-                        st.session_state["wm_selected_date"] = picked_date
-                        st.rerun()
-                with c_badge:
-                    st.markdown(
-                        f"<div style='font-size:12px;font-weight:700;color:#0F172A;text-align:right;'>"
-                        f"{html.escape(_forecast_horizon_label(selected_date, dataset.get('forecast_issued_on')))}</div>",
-                        unsafe_allow_html=True,
-                    )
-            else:
-                st.caption(
-                    "⏱️ Timeline en attente : aucune date de prévision disponible dans PostgreSQL."
-                )
-
-    # 5. Synthèse temporelle Plotly uniquement si >= 2 dates réelles existent
-    dates = dataset.get("dates", [])
-    if len(dates) >= 2 and dataset["records"]:
-        _render_temporal_summary_chart(dataset, active_view)
-
-    # 6. Centre d'alertes actives et synthèse du risque combiné (Vue Opérationnelle)
-    _render_operational_bottom_panels(alerts_df, distributions, kpis)
+    return f"{selected_date} ({horizon})"
 
 
 def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> None:
-    """Affiche la rangée de KPI dynamiques liés à la date sélectionnée."""
+    """KPI météo compacts : affiche « — » en gris sans erreur si données absentes."""
     avg_rain = kpis.get("avg_precip_mm")
     avg_tmax = kpis.get("avg_tmax_c")
     alerted = kpis.get("alerted_communes")
     pop_rouge = kpis.get("exposed_population_rouge")
+    has_avail = kpis.get("available_communes", 0) > 0
 
-    cov_val = f"{kpis['available_communes']} / {kpis['total_communes']}"
-    cov_desc = (
-        f"Insuffisantes : {kpis['insufficient_communes']} · "
-        f"Indisp. : {kpis['unavailable_communes']}"
-    )
-
-    items = [
-        {
-            "label": "Pluie moyenne prévue",
-            "value": f"{avg_rain:.1f}" if avg_rain is not None else None,
-            "unit": "mm",
-            "description": f"{kpis['precip_valid_count']} / {kpis['total_communes']} communes mesurées",
-            "source": f"Prévision Open-Meteo · {quality.get('source_status', 'EMPTY')}",
-            "icon": "🌧️",
-        },
-        {
-            "label": "Tmax moyenne prévue",
-            "value": f"{avg_tmax:.1f}" if avg_tmax is not None else None,
-            "unit": "°C",
-            "description": f"{kpis['tmax_valid_count']} / {kpis['total_communes']} communes mesurées",
-            "source": "Prévision Open-Meteo (non historique)",
-            "icon": "🌡️",
-        },
-        {
-            "label": "Alertes & seuils P65/P80/P90",
-            "value": str(alerted) if alerted is not None else None,
-            "unit": "communes" if alerted is not None else "",
-            "description": (
-                f"Dépassements P65: {kpis['p65_exceedances']} · "
-                f"P80: {kpis['p80_exceedances']} · P90: {kpis['p90_exceedances']}"
-            ),
-            "source": "Score ≥ 3 (DATA_AVAILABLE) & seuils clim.",
-            "icon": "⚠️",
-        },
-        {
-            "label": "Couverture & population rouge",
-            "value": cov_val,
-            "description": (
-                f"Pop. rouge exposée : {pop_rouge:,} hab.".replace(",", " ")
-                if pop_rouge is not None
-                else cov_desc
-            ),
-            "source": cov_desc,
-            "icon": "🛡️",
-        },
+    cards = [
+        (
+            "🌧️",
+            "Pluie moyenne prévue",
+            f"{avg_rain:.1f} mm" if avg_rain is not None else "—",
+            avg_rain is not None,
+            f"{kpis['precip_valid_count']} / {kpis['total_communes']} communes mesurées"
+            if kpis.get("precip_valid_count", 0) > 0
+            else "En attente de prévisions Open-Meteo",
+        ),
+        (
+            "🌡️",
+            "Tmax moyenne prévue",
+            f"{avg_tmax:.1f} °C" if avg_tmax is not None else "—",
+            avg_tmax is not None,
+            f"{kpis['tmax_valid_count']} / {kpis['total_communes']} communes mesurées"
+            if kpis.get("tmax_valid_count", 0) > 0
+            else "En attente de prévisions Open-Meteo",
+        ),
+        (
+            "⚠️",
+            "Communes alertées (Score ≥ 3)",
+            f"{alerted}" if alerted is not None else "—",
+            alerted is not None,
+            f"P65: {kpis['p65_exceedances']} · P80: {kpis['p80_exceedances']} · P90: {kpis['p90_exceedances']}"
+            if has_avail
+            else "Aucun dépassement mesuré",
+        ),
+        (
+            "🛡️",
+            "Couverture & population rouge",
+            f"{kpis['available_communes']} / {kpis['total_communes']}" if has_avail else "—",
+            has_avail,
+            f"Pop. rouge : {pop_rouge:,} hab.".replace(",", " ")
+            if pop_rouge is not None
+            else f"Statut PostgreSQL : {quality.get('source_status', 'EMPTY')}",
+        ),
     ]
-    kpi_row(items, columns=4)
+
+    cols = st.columns(4, gap="medium")
+    for col, (icon, lbl, val, is_valid, sub) in zip(cols, cards, strict=True):
+        val_col = WELLNEST_PALETTE["navy"] if is_valid else WELLNEST_PALETTE["text_muted"]
+        with col:
+            st.markdown(
+                f"""
+                <div class="tta-kpi">
+                    <div class="tta-kpi-heading">
+                        <span class="tta-kpi-icon">{icon}</span>
+                        <div class="tta-kpi-label">{html.escape(lbl)}</div>
+                    </div>
+                    <div class="tta-kpi-value" style="color:{val_col};">{html.escape(val)}</div>
+                    <div class="tta-kpi-description">{html.escape(sub)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
 
 def _render_compact_date_bar(dataset: dict[str, Any], selected_date: str | None) -> None:
-    """Sélecteur de date partagé pour les vues Analytique et Détaillée."""
     dates = dataset.get("dates") or []
     if len(dates) < 2:
         return
     cur_idx = dates.index(selected_date) if selected_date in dates else 0
-    col_lbl, col_sel, col_info = st.columns([1.0, 1.4, 2.0], vertical_alignment="center")
+    col_lbl, col_sel, col_info = st.columns([1.0, 1.3, 2.0], vertical_alignment="center")
     with col_lbl:
         st.markdown(
-            "<div style='font-size:12px;font-weight:700;color:#0F172A;'>Date analysée (J / J+1 / J+2) :</div>",
+            "<div style='font-size:12px;font-weight:700;color:#1B2B3A;'>Date analysée (J / J+1 / J+2) :</div>",
             unsafe_allow_html=True,
         )
     with col_sel:
@@ -1005,55 +602,339 @@ def _render_compact_date_bar(dataset: dict[str, Any], selected_date: str | None)
             st.session_state["wm_pending_date"] = picked
             st.rerun()
     with col_info:
-        st.caption(_forecast_horizon_label(selected_date, dataset.get("forecast_issued_on")))
-
-
-def _render_operational_bottom_panels(
-    alerts_df: pd.DataFrame,
-    distributions: dict[str, Any],
-    kpis: dict[str, Any],
-) -> None:
-    """Affiche le centre d'alertes actives et la répartition du risque combiné."""
-    col_alert, col_risk = st.columns([1.45, 1.0], gap="medium")
-    with col_alert:
-        if alerts_df is not None and not alerts_df.empty:
-            show_cols = [
-                "commune",
-                "province",
-                "phénomène",
-                "valeur_prévue",
-                "seuil_référence",
-                "date_cible",
-                "niveau_alerte",
-            ]
-            rows = alerts_df[[c for c in show_cols if c in alerts_df.columns]].to_dict("records")
-            table_card(
-                f"Centre d'alertes actives ({len(rows)})",
-                rows,
-                height=250,
-                action_label="Date active uniquement",
-            )
-        else:
-            empty_state(
-                "Centre d'alertes actives",
-                "Aucun dépassement de seuil (P65/P80/P90) ni alerte score ≥ 3 détecté pour cette date.",
-            )
-
-    with col_risk:
-        risk_rows = [
-            {
-                "Niveau / Statut": r["label"],
-                "Communes": r["communes"],
-                "Population 2024": f"{r['population_2024']:,}".replace(",", " "),
-            }
-            for r in (distributions.get("risk_level_summary") or [])
-        ]
-        table_card(
-            f"Risque combiné & population ({kpis.get('available_communes', 0)}/146 valides)",
-            risk_rows,
-            height=250,
-            action_label="Score stocké PostgreSQL",
+        st.markdown(
+            f"<span class='wellnest-date-pill'>{html.escape(_forecast_horizon_label(selected_date, dataset.get('forecast_issued_on')))}</span>",
+            unsafe_allow_html=True,
         )
+
+
+def _render_single_open_accordion(
+    availability: dict[str, dict[str, Any]],
+) -> None:
+    """Accordéon de couches replié par défaut : une seule section ouverte à la fois."""
+    search_query = st.text_input(
+        "Rechercher",
+        placeholder="Rechercher une couche...",
+        label_visibility="collapsed",
+        key="wm_layer_search",
+    ).strip().casefold()
+
+    active_count = sum(
+        1
+        for spec in LAYER_SPECS
+        if availability[spec.layer_id]["enabled"]
+        and st.session_state.get(f"wm_chk_{spec.layer_id}")
+    )
+    st.markdown(
+        f"<div style='display:inline-block;background:#D9F5F3;color:#1E3A52;border-radius:999px;"
+        f"padding:3px 10px;font-size:11px;font-weight:700;margin:4px 0 8px;'>{active_count} couche(s) active(s)</div>",
+        unsafe_allow_html=True,
+    )
+
+    open_cat = st.session_state.get("wm_open_accordion")
+
+    for cat_name, cat_count in CATEGORY_ORDER:
+        specs_in_cat = [
+            s
+            for s in LAYER_SPECS
+            if s.category == cat_name
+            and (
+                not search_query
+                or search_query in s.label.casefold()
+                or search_query in cat_name.casefold()
+            )
+        ]
+        if search_query and not specs_in_cat:
+            continue
+
+        is_open = (open_cat == cat_name) or bool(search_query)
+        enabled_in_cat = sum(1 for s in specs_in_cat if availability[s.layer_id]["enabled"])
+        arrow = "▼" if is_open else "▶"
+        btn_lbl = f"{arrow} {cat_name} ({enabled_in_cat}/{cat_count})"
+
+        if st.button(
+            btn_lbl,
+            key=f"wm_acc_btn_{cat_name}",
+            use_container_width=True,
+            type="secondary",
+        ):
+            st.session_state["wm_open_accordion"] = None if open_cat == cat_name else cat_name
+            st.rerun()
+
+        if is_open:
+            with st.container():
+                for spec in specs_in_cat:
+                    avail = availability[spec.layer_id]
+                    is_disabled = not avail["enabled"]
+                    st.checkbox(
+                        spec.label,
+                        key=f"wm_chk_{spec.layer_id}",
+                        disabled=is_disabled,
+                        help=spec.description if not is_disabled else DISABLED_LAYER_TOOLTIP,
+                    )
+                    if is_disabled:
+                        st.markdown(
+                            "<div style='font-size:10px;color:#94A3B8;margin:-6px 0 6px 24px;'>"
+                            "Indisponible (sans données)</div>",
+                            unsafe_allow_html=True,
+                        )
+
+
+def render_weather_vulnerability_map(
+    communes: list[dict[str, Any]] | None = None,
+    commune_geojson: dict[str, Any] | None = None,
+    facilities: list[dict[str, Any]] | None = None,
+    *,
+    dataset: dict[str, Any] | None = None,
+) -> None:
+    """Rend la page Carte Météo & Vulnérabilité (3 onglets : Carte, Analytique, Alertes)."""
+    del facilities
+    if dataset is None:
+        dataset = get_weather_gis_dataset()
+
+    _init_weather_session_state(dataset)
+    availability = dataset["layer_availability"]
+
+    st.markdown(
+        """
+        <style>
+        .st-key-wm_left_drawer [data-testid="stCheckbox"]:has(input:disabled) {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+        .st-key-wm_left_drawer button[kind="secondary"] {
+            justify-content: flex-start !important;
+            text-align: left !important;
+            background: #F4F7F9 !important;
+            border: 1px solid #E6EBEF !important;
+            color: #1E3A52 !important;
+            font-size: 12px !important;
+            font-weight: 700 !important;
+            margin-bottom: 4px !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    commune_list = communes or dataset["communes"]
+    commune_choices = ["Toutes les communes"] + [
+        f"{c['name_fr']} ({c['province']}) — {c['commune_code']}"
+        for c in sorted(commune_list, key=lambda x: str(x.get("name_fr", "")))
+    ]
+
+    # 1. Barre de contrôle compacte en haut : type de carte, commune et réinitialisation
+    with st.container(border=True, key="wm_top_control_bar"):
+        col_views, col_target, col_reset = st.columns(
+            [2.05, 1.35, 0.7],
+            vertical_alignment="center",
+        )
+        with col_views:
+            current_view_label = VIEW_KEY_TO_LABEL[st.session_state["wm_view"]]
+            picked_view_label = st.radio(
+                "Type de carte météo :",
+                [label for _, label in WEATHER_VIEWS],
+                index=[label for _, label in WEATHER_VIEWS].index(current_view_label),
+                horizontal=True,
+                label_visibility="collapsed",
+                key="wm_view_radio",
+            )
+            picked_view = VIEW_OPTION_TO_KEY[picked_view_label]
+            if picked_view != st.session_state["wm_view"]:
+                st.session_state["wm_view"] = picked_view
+                _apply_view_default_layers(picked_view, availability)
+                st.rerun()
+
+        with col_target:
+            selected_target = st.selectbox(
+                "Commune ciblée",
+                commune_choices,
+                index=commune_choices.index(st.session_state["wm_target_commune"])
+                if st.session_state["wm_target_commune"] in commune_choices
+                else 0,
+                label_visibility="collapsed",
+                key="wm_target_commune",
+            )
+        target_code = (
+            selected_target.split("—")[-1].strip()
+            if selected_target != "Toutes les communes"
+            else None
+        )
+
+        with col_reset:
+            st.button(
+                "↺ Réinitialiser",
+                key="wm_btn_clear",
+                on_click=_reset_weather_controls,
+                use_container_width=True,
+                help="Réinitialiser les couches, filtres et accordéons",
+            )
+
+    # Calcul unifié sur la date active
+    selected_date = st.session_state.get("wm_selected_date")
+    df_date = build_date_commune_dataframe(dataset, selected_date)
+    kpis = compute_weather_kpis(dataset, df_date, selected_date)
+    distributions = compute_distributions_and_top10(df_date)
+    spatial_summary = compute_spatial_hotspots_and_territorial_summary(df_date)
+    alerts_df = build_alert_center_rows(df_date, selected_date)
+    quality = compute_data_quality_summary(dataset, df_date, selected_date)
+
+    # 2. KPI compacts (« — » en gris si sans données, jamais de grands bandeaux d'erreur)
+    _render_weather_kpi_strip(kpis, quality)
+
+    # 3. Trois onglets : Vue cartographique | Vue analytique | Alertes
+    tab_map, tab_analytical, tab_alerts = st.tabs(
+        ["Vue cartographique", "Vue analytique", "Alertes"]
+    )
+
+    with tab_map:
+        col_drawer, col_map_center, col_right_panels = st.columns(
+            [0.85, 2.0, 1.15],
+            gap="medium",
+        )
+
+        with col_drawer:
+            with st.container(border=True, key="wm_left_drawer"):
+                st.markdown(
+                    "<div style='font-size:13px;font-weight:700;color:#1B2B3A;border-bottom:1px solid #E6EBEF;padding-bottom:7px;margin-bottom:8px;'>"
+                    "Couches Météo</div>",
+                    unsafe_allow_html=True,
+                )
+                _render_single_open_accordion(availability)
+
+        active_view = st.session_state["wm_view"]
+        active_commune_layer = _pick_active_commune_layer(active_view, availability)
+        show_flood_overlay = bool(
+            availability["rain_flood"]["enabled"] and st.session_state.get("wm_chk_rain_flood")
+        )
+        enriched_geojson, legend_info = join_weather_to_geojson(
+            dataset,
+            selected_date,
+            active_commune_layer,
+        )
+        if active_commune_layer is None and show_flood_overlay:
+            flood_spec = LAYER_SPEC_BY_ID["rain_flood"]
+            legend_info = {
+                **legend_info,
+                "layer_id": "rain_flood",
+                "title": flood_spec.label,
+                "unit": flood_spec.unit,
+                "palette": list(RAIN_RISK_PALETTE),
+                "mode": "discrete",
+            }
+
+        with col_map_center:
+            folium_map = build_weather_folium_map(
+                enriched_geojson,
+                legend_info,
+                aux_layers=dataset["aux_layers"],
+                show_flood_overlay=show_flood_overlay,
+                target_commune_code=target_code,
+                basemap_key=st.session_state["wm_basemap"],
+            )
+            render_map(
+                folium_map,
+                height=540,
+                key="weather_vulnerability_folium_map",
+                returned_objects=[],
+            )
+
+            # Timeline compacte bas-centre
+            dates = dataset.get("dates", [])
+            if dates:
+                with st.container(border=True, key="wm_timeline_card"):
+                    cur_idx = dates.index(selected_date) if selected_date in dates else 0
+                    c_prev, c_next, c_slider, c_badge = st.columns(
+                        [0.45, 0.45, 2.2, 1.5], vertical_alignment="center"
+                    )
+                    with c_prev:
+                        if st.button("◀", key="wm_tl_prev", disabled=(cur_idx == 0), use_container_width=True):
+                            st.session_state["wm_pending_date"] = dates[max(0, cur_idx - 1)]
+                            st.rerun()
+                    with c_next:
+                        if st.button(
+                            "▶",
+                            key="wm_tl_next",
+                            disabled=(cur_idx >= len(dates) - 1),
+                            use_container_width=True,
+                        ):
+                            st.session_state["wm_pending_date"] = dates[min(len(dates) - 1, cur_idx + 1)]
+                            st.rerun()
+                    with c_slider:
+                        picked_date = st.select_slider(
+                            "Date prévue",
+                            options=dates,
+                            value=dates[cur_idx],
+                            label_visibility="collapsed",
+                            key="wm_date_slider",
+                        )
+                        if picked_date != selected_date:
+                            st.session_state["wm_selected_date"] = picked_date
+                            st.rerun()
+                    with c_badge:
+                        st.markdown(
+                            f"<div style='text-align:right;'><span class='wellnest-date-pill'>"
+                            f"{html.escape(_forecast_horizon_label(selected_date, dataset.get('forecast_issued_on')))}</span></div>",
+                            unsafe_allow_html=True,
+                        )
+            else:
+                st.caption("Horizon temporel : aucune prévision active — couches statiques ABHL consultables.")
+
+        with col_right_panels:
+            # Alertes à droite
+            if alerts_df is not None and not alerts_df.empty:
+                show_cols = [
+                    "commune",
+                    "phénomène",
+                    "valeur_prévue",
+                    "niveau_alerte",
+                ]
+                rows = alerts_df[[c for c in show_cols if c in alerts_df.columns]].to_dict("records")
+                table_card(
+                    f"Alertes actives ({len(rows)})",
+                    rows,
+                    height=225,
+                    action_label="Date active",
+                )
+            else:
+                table_card(
+                    "Alertes actives (0)",
+                    [],
+                    height=130,
+                    action_label="RAS",
+                )
+
+            # Tableau « Risque combiné et population » à droite
+            risk_rows = [
+                {
+                    "Niveau / Statut": r["label"],
+                    "Communes": r["communes"],
+                    "Population 2024": f"{r['population_2024']:,}".replace(",", " "),
+                }
+                for r in (distributions.get("risk_level_summary") or [])
+            ]
+            table_card(
+                "Risque combiné et population",
+                risk_rows,
+                height=245,
+                action_label=f"{kpis.get('available_communes', 0)}/146 valides",
+            )
+
+    with tab_analytical:
+        _render_compact_date_bar(dataset, selected_date)
+        _render_analytical_mode(
+            dataset=dataset,
+            df_date=df_date,
+            kpis=kpis,
+            distributions=distributions,
+            spatial_summary=spatial_summary,
+            quality=quality,
+            selected_date=selected_date,
+            commune_choices=commune_choices,
+        )
+
+    with tab_alerts:
+        _render_alerts_tab(alerts_df, df_date, selected_date)
 
 
 def _render_analytical_mode(
@@ -1063,17 +944,12 @@ def _render_analytical_mode(
     kpis: dict[str, Any],
     distributions: dict[str, Any],
     spatial_summary: dict[str, Any],
-    alerts_df: pd.DataFrame,
+    quality: dict[str, Any],
     selected_date: str | None,
+    commune_choices: list[str],
 ) -> None:
-    """Mode Analytique : graphiques, distributions, seuils, risque combiné, spatial et comparateur."""
-    if dataset.get("source_status") != "CONNECTED" or not dataset.get("records"):
-        empty_state(
-            "Analyses dynamiques en attente de données PostgreSQL",
-            "Aucune prévision météo ou score quotidien n'est disponible. Seule l'analyse "
-            "spatiale statique (zones inondables ABHL & réseau hydrographique) reste consultable ci-dessous.",
-        )
-    else:
+    """Onglet Vue analytique : séries, distributions, province, milieu, points chauds et exports."""
+    if dataset.get("source_status") == "CONNECTED" and dataset.get("records"):
         col_ts, col_sc = st.columns(2, gap="medium")
         with col_ts:
             fig_ts = build_weather_timeseries_figure(dataset)
@@ -1102,8 +978,6 @@ def _render_analytical_mode(
             fig_thr = build_threshold_comparison_figure(distributions)
             if fig_thr is not None:
                 st.plotly_chart(fig_thr, use_container_width=True)
-            else:
-                empty_state("Seuils historiques P65 / P80 / P90", "Seuils climatiques non disponibles.")
             thr_rows = distributions.get("threshold_comparison") or []
             if thr_rows:
                 table_card("Dépassements des seuils historiques", thr_rows, height=160)
@@ -1111,44 +985,29 @@ def _render_analytical_mode(
             fig_top = build_top10_exposed_figure(distributions.get("top10_exposed"))
             if fig_top is not None:
                 st.plotly_chart(fig_top, use_container_width=True)
-            else:
-                empty_state("Top 10 des communes exposées", "Aucune commune mesurable pour cette date.")
 
-        # Focus Risque Combiné & Communes à données insuffisantes
         insuff_df = distributions.get("insufficient_communes")
-        col_rlvl, col_insuff = st.columns(2, gap="medium")
-        with col_rlvl:
-            risk_rows = [
-                {
-                    "Niveau": r["label"],
-                    "Communes": r["communes"],
-                    "Population 2024": f"{r['population_2024']:,}".replace(",", " "),
-                }
-                for r in (distributions.get("risk_level_summary") or [])
-            ]
-            table_card("Synthèse par niveau de risque & population", risk_rows, height=230)
-        with col_insuff:
-            insuff_rows = insuff_df.to_dict("records") if insuff_df is not None and not insuff_df.empty else []
-            if insuff_rows:
-                table_card(f"Communes DATA_INSUFFICIENT ({len(insuff_rows)})", insuff_rows, height=230)
-            else:
-                empty_state(
-                    "Communes DATA_INSUFFICIENT",
-                    f"Aucune commune DATA_INSUFFICIENT pour {selected_date or 'cette date'}.",
-                )
+        insuff_rows = insuff_df.to_dict("records") if insuff_df is not None and not insuff_df.empty else []
+        if insuff_rows:
+            table_card(f"Communes DATA_INSUFFICIENT ({len(insuff_rows)})", insuff_rows, height=210)
+    else:
+        st.caption(
+            "Prévisions PostgreSQL en attente : les comparaisons spatiales et couches statiques "
+            "ABHL / hydrographie ci-dessous restent disponibles."
+        )
 
-    # Analyse spatiale (toujours disponible sur les 146 communes + couches ABHL/Hydro)
-    st.markdown("### 🗺️ Analyse spatiale, points chauds & recoupement ABHL")
+    # Tableaux déplacés dans Vue analytique : par province, par milieu et points chauds
+    st.markdown("### Analyse territoriale : province, milieu et points chauds")
     c_sp1, c_sp2, c_sp3 = st.columns(3)
-    c_sp1.metric("Communes en zone inondable ABHL", spatial_summary.get("flood_overlap_count", 0))
-    c_sp2.metric("Communes traversées par cours d'eau", spatial_summary.get("hydro_overlap_count", 0))
-    c_sp3.metric("Zones ABHL × alerte/pluie active", spatial_summary.get("flood_rain_alert_count", 0))
+    c_sp1.metric("Zones inondables ABHL", spatial_summary.get("flood_overlap_count", 0))
+    c_sp2.metric("Communes traversées par oueds", spatial_summary.get("hydro_overlap_count", 0))
+    c_sp3.metric("Zones ABHL × alerte pluie", spatial_summary.get("flood_rain_alert_count", 0))
 
     col_prov, col_hot = st.columns(2, gap="medium")
     with col_prov:
         prov_df = spatial_summary.get("by_province")
         prov_rows = prov_df.to_dict("records") if prov_df is not None and not prov_df.empty else []
-        table_card("Comparaison territoriale par province", prov_rows, height=260)
+        table_card("Tableau par province", prov_rows, height=250)
     with col_hot:
         hot_df = spatial_summary.get("hotspots")
         if hot_df is not None and not hot_df.empty:
@@ -1156,185 +1015,184 @@ def _render_analytical_mode(
             table_card(
                 f"Points chauds détectés ({len(hot_df)})",
                 hot_df[[c for c in hot_cols if c in hot_df.columns]].to_dict("records"),
-                height=260,
+                height=250,
             )
         else:
-            empty_state(
-                "Points chauds détectés",
-                "Aucun point chaud détecté sur les critères actifs pour cette date.",
-            )
+            table_card("Points chauds détectés (0)", [], height=150)
 
     milieu_df = spatial_summary.get("by_milieu")
     if milieu_df is not None and not milieu_df.empty:
-        table_card("Comparaison par milieu territorial (Urbaine / Mixte / Rurale)", milieu_df.to_dict("records"), height=180)
+        table_card("Tableau par milieu territorial", milieu_df.to_dict("records"), height=180)
 
-    # Comparateur de 2 à 5 communes
-    st.markdown("### ⚖️ Comparateur multi-communes (2 à 5 communes)")
-    commune_opts = [
-        f"{row['name_fr']} ({row['province']}) — {row['commune_code']}"
-        for _, row in df_date.sort_values("name_fr").iterrows()
-    ]
-    default_picks = commune_opts[:3] if len(commune_opts) >= 3 else commune_opts
-    picked_labels = st.multiselect(
-        "Sélectionner entre 2 et 5 communes à comparer :",
-        options=commune_opts,
-        default=default_picks,
-        max_selections=5,
-        key="wm_commune_comparator_select",
-    )
-    picked_codes = [lbl.split("—")[-1].strip() for lbl in picked_labels]
-    if len(picked_codes) < 2:
-        st.caption("Sélectionnez au moins 2 communes (jusqu'à 5) pour afficher la comparaison.")
-    else:
-        comp_df = build_commune_comparison_table(df_date, picked_codes)
-        table_card("Comparaison météo, seuils climatiques et scores de risque", comp_df.to_dict("records"), height=240)
-        fig_comp = build_commune_comparison_figure(comp_df)
-        if fig_comp is not None:
-            st.plotly_chart(fig_comp, use_container_width=True)
+    # Comparateur multi-communes
+    with st.expander("⚖️ Comparateur multi-communes (2 à 5 communes)", expanded=False):
+        commune_opts = [
+            f"{row['name_fr']} ({row['province']}) — {row['commune_code']}"
+            for _, row in df_date.sort_values("name_fr").iterrows()
+        ]
+        default_picks = commune_opts[:3] if len(commune_opts) >= 3 else commune_opts
+        picked_labels = st.multiselect(
+            "Sélectionner entre 2 et 5 communes à comparer :",
+            options=commune_opts,
+            default=default_picks,
+            max_selections=5,
+            key="wm_commune_comparator_select",
+        )
+        picked_codes = [lbl.split("—")[-1].strip() for lbl in picked_labels]
+        if len(picked_codes) >= 2:
+            comp_df = build_commune_comparison_table(df_date, picked_codes)
+            table_card("Comparaison météo, seuils et scores", comp_df.to_dict("records"), height=220)
+            fig_comp = build_commune_comparison_figure(comp_df)
+            if fig_comp is not None:
+                st.plotly_chart(fig_comp, use_container_width=True)
+        else:
+            st.caption("Sélectionnez au moins 2 communes (jusqu'à 5).")
 
-    if alerts_df is not None and not alerts_df.empty:
-        table_card(f"Journal des alertes actives ({len(alerts_df)})", alerts_df.to_dict("records"), height=220)
+    # Tableau complet des 146 communes, qualité PostgreSQL et exports CSV/PDF (repliable)
+    with st.expander("📋 Données détaillées des 146 communes, qualité PostgreSQL & exports CSV/PDF", expanded=False):
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("Statut PostgreSQL", str(quality.get("source_status", "EMPTY")))
+        q2.metric("Couverture communes", f"{quality.get('covered_communes', 0)} / {quality.get('total_communes', 146)}")
+        q3.metric("NULL pluie / Tmax", f"{quality.get('null_precip_count', 0)} / {quality.get('null_tmax_count', 0)}")
+        q4.metric("Seuils manquants", f"{quality.get('missing_rain_thresholds', 0)} / {quality.get('missing_heat_thresholds', 0)}")
+
+        provinces = ["Toutes"] + sorted({str(p) for p in df_date["province"].dropna().tolist()}) if not df_date.empty else ["Toutes"]
+        milieux = ["Tous"] + sorted({str(m) for m in df_date["milieu"].dropna().tolist()}) if not df_date.empty else ["Tous"]
+        statuses = ["Tous", "DATA_AVAILABLE", "DATA_INSUFFICIENT", "DATA_UNAVAILABLE"]
+        levels = ["Tous", "rouge", "orange", "jaune", "vert"]
+        sort_options = {
+            "Score décroissant": "score_desc",
+            "Pluie décroissante (mm)": "precip_desc",
+            "Tmax décroissante (°C)": "tmax_desc",
+            "Temps de trajet décroissant": "temps_desc",
+            "Nom commune (A → Z)": "name_asc",
+        }
+
+        f1, f2, f3, f4, f5 = st.columns(5)
+        search_txt = f1.text_input("Recherche commune", key="wm_tbl_search")
+        prov_pick = f2.selectbox("Province", provinces, key="wm_tbl_province")
+        mil_pick = f3.selectbox("Milieu", milieux, key="wm_tbl_milieu")
+        stat_pick = f4.selectbox("Statut", statuses, key="wm_tbl_status")
+        lvl_pick = f5.selectbox("Niveau risque", levels, key="wm_tbl_level")
+        sort_pick = st.selectbox("Trier par", list(sort_options.keys()), key="wm_tbl_sort")
+
+        df_filtered = filter_and_sort_communes_df(
+            df_date,
+            search_text=search_txt,
+            province=prov_pick,
+            milieu=mil_pick,
+            data_status=stat_pick,
+            risk_level=lvl_pick,
+            sort_by=sort_options[sort_pick],
+        )
+
+        csv_bytes = commune_dataframe_to_csv_bytes(df_filtered)
+        pdf_bytes = generate_weather_pdf_report(
+            dataset=dataset,
+            df_date=df_date,
+            kpis=kpis,
+            distributions=distributions,
+            spatial_summary=spatial_summary,
+            quality=quality,
+            selected_date=selected_date,
+        )
+        date_slug = (selected_date or "sans_date").replace("-", "")
+        dl1, dl2, focus_col, focus_btn = st.columns([1.0, 1.1, 1.5, 0.9], vertical_alignment="bottom")
+        with dl1:
+            st.download_button(
+                "⬇️ Exporter CSV",
+                data=csv_bytes,
+                file_name=f"geovulnera_meteo_communes_{date_slug}.csv",
+                mime="text/csv",
+                key="wm_btn_export_csv",
+                use_container_width=True,
+            )
+        with dl2:
+            st.download_button(
+                "📄 Rapport PDF",
+                data=pdf_bytes,
+                file_name=f"geovulnera_rapport_meteo_{date_slug}.pdf",
+                mime="application/pdf",
+                key="wm_btn_export_pdf",
+                use_container_width=True,
+            )
+        filtered_opts = [
+            f"{row['name_fr']} ({row['province']}) — {row['commune_code']}"
+            for _, row in df_filtered.iterrows()
+        ]
+        with focus_col:
+            focus_pick = st.selectbox(
+                "Cibler sur la carte :",
+                options=filtered_opts or ["Aucune commune"],
+                key="wm_tbl_focus_pick",
+            )
+        with focus_btn:
+            if st.button("📍 Voir carte", key="wm_btn_focus_from_table", disabled=not filtered_opts, use_container_width=True):
+                chosen_code = focus_pick.split("—")[-1].strip()
+                match_opt = next((opt for opt in commune_choices if opt.endswith(chosen_code)), None)
+                if match_opt:
+                    st.session_state["wm_pending_target_commune"] = match_opt
+                    st.rerun()
+
+        display_cols = [
+            "commune_code",
+            "name_fr",
+            "province",
+            "milieu",
+            "population_2024",
+            "precip_mm",
+            "rain_p65",
+            "rain_p80",
+            "rain_p90",
+            "tmax_c",
+            "danger",
+            "temps_min",
+            "classe_trajet",
+            "score",
+            "niveau",
+            "raison",
+            "data_status",
+            "flood_zone_overlap",
+        ]
+        st.dataframe(
+            df_filtered[[c for c in display_cols if c in df_filtered.columns]],
+            use_container_width=True,
+            hide_index=True,
+            height=340,
+        )
 
 
-def _render_detailed_mode(
-    *,
-    dataset: dict[str, Any],
+def _render_alerts_tab(
+    alerts_df: pd.DataFrame,
     df_date: pd.DataFrame,
-    kpis: dict[str, Any],
-    distributions: dict[str, Any],
-    spatial_summary: dict[str, Any],
-    quality: dict[str, Any],
     selected_date: str | None,
-    commune_choices: list[str],
 ) -> None:
-    """Mode Détaillé : monitoring qualité, tableau 146 communes, sélection carte et exports CSV/PDF."""
-    # 1. Monitoring qualité des données
-    st.markdown("### 🧪 Monitoring qualité & fraîcheur des données")
-    q1, q2, q3, q4 = st.columns(4)
-    q1.metric("Statut PostgreSQL", str(quality.get("source_status", "EMPTY")))
-    q2.metric("Couverture communes", f"{quality.get('covered_communes', 0)} / {quality.get('total_communes', 146)}")
-    q3.metric("NULL pluie / Tmax", f"{quality.get('null_precip_count', 0)} / {quality.get('null_tmax_count', 0)}")
-    q4.metric("Seuils manquants (Pluie/Chaleur)", f"{quality.get('missing_rain_thresholds', 0)} / {quality.get('missing_heat_thresholds', 0)}")
-    st.caption(
-        f"Émission prévision : {quality.get('forecast_issued_on') or 'Non disponible'} · "
-        f"Fraîcheur : {quality.get('freshness_label')} · "
-        f"DATA_AVAILABLE : {quality.get('data_available', 0)} · "
-        f"DATA_INSUFFICIENT : {quality.get('data_insufficient', 0)} · "
-        f"DATA_UNAVAILABLE : {quality.get('data_unavailable', 0)}"
+    """Onglet Alertes : journal filtrable des dépassements de seuils et risques actifs."""
+    del df_date
+    st.markdown(f"### Alertes météorologiques et territoriales — {selected_date or 'Période en attente'}")
+    if alerts_df is None or alerts_df.empty:
+        st.caption("Aucune alerte justifiée par les données pour la date active.")
+        return
+
+    c_all, c_crit, c_high = st.columns(3)
+    c_all.metric("Total alertes actives", len(alerts_df))
+    crit_n = int((alerts_df["niveau_alerte"].astype(str).str.lower().str.contains("crit")).sum()) if "niveau_alerte" in alerts_df.columns else 0
+    c_crit.metric("Alertes critiques", crit_n)
+    c_high.metric("Autres alertes", max(0, len(alerts_df) - crit_n))
+
+    phenoms = ["Tous"] + sorted(alerts_df["phénomène"].dropna().astype(str).unique().tolist()) if "phénomène" in alerts_df.columns else ["Tous"]
+    picked_ph = st.selectbox("Filtrer par phénomène :", phenoms, key="wm_alerts_tab_filter")
+    shown_alerts = (
+        alerts_df if picked_ph == "Tous" else alerts_df[alerts_df["phénomène"].astype(str) == picked_ph]
     )
-    if quality.get("error_detail"):
-        st.warning(f"Détail connexion PostgreSQL : {quality['error_detail']}")
-
-    # 2. Filtres & tri du tableau des 146 communes
-    st.markdown("### 📋 Tableau analytique complet (146 communes)")
-    provinces = ["Toutes"] + sorted({str(p) for p in df_date["province"].dropna().tolist()}) if not df_date.empty else ["Toutes"]
-    milieux = ["Tous"] + sorted({str(m) for m in df_date["milieu"].dropna().tolist()}) if not df_date.empty else ["Tous"]
-    statuses = ["Tous", "DATA_AVAILABLE", "DATA_INSUFFICIENT", "DATA_UNAVAILABLE"]
-    levels = ["Tous", "rouge", "orange", "jaune", "vert"]
-    sort_options = {
-        "Score décroissant": "score_desc",
-        "Pluie décroissante (mm)": "precip_desc",
-        "Tmax décroissante (°C)": "tmax_desc",
-        "Temps de trajet décroissant": "temps_desc",
-        "Nom commune (A → Z)": "name_asc",
-    }
-
-    f1, f2, f3, f4, f5, f6 = st.columns([1.4, 1.0, 0.9, 1.0, 0.9, 1.1])
-    search_txt = f1.text_input("Recherche commune / code", key="wm_tbl_search")
-    prov_pick = f2.selectbox("Province", provinces, key="wm_tbl_province")
-    mil_pick = f3.selectbox("Milieu", milieux, key="wm_tbl_milieu")
-    stat_pick = f4.selectbox("Statut qualité", statuses, key="wm_tbl_status")
-    lvl_pick = f5.selectbox("Niveau risque", levels, key="wm_tbl_level")
-    sort_pick = f6.selectbox("Trier par", list(sort_options.keys()), key="wm_tbl_sort")
-    abhl_pick = st.selectbox("Filtre territorial ABHL", ["Toutes les communes", "Zones inondables ABHL uniquement"], key="wm_tbl_abhl")
-
-    df_filtered = filter_and_sort_communes_df(
-        df_date,
-        search_text=search_txt,
-        province=prov_pick,
-        milieu=mil_pick,
-        data_status=stat_pick,
-        risk_level=lvl_pick,
-        abhl_only=(abhl_pick == "Zones inondables ABHL uniquement"),
-        sort_by=sort_options[sort_pick],
+    table_card(f"Journal des alertes ({len(shown_alerts)})", shown_alerts.to_dict("records"), height=360)
+    st.download_button(
+        "⬇️ Exporter les alertes (CSV)",
+        data=shown_alerts.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"geovulnera_alertes_meteo_{(selected_date or 'sans_date').replace('-', '')}.csv",
+        mime="text/csv",
+        key="wm_btn_export_alerts_csv",
     )
-
-    # Exports CSV & PDF + ciblage carte
-    csv_bytes = commune_dataframe_to_csv_bytes(df_filtered)
-    pdf_bytes = generate_weather_pdf_report(
-        dataset=dataset,
-        df_date=df_date,
-        kpis=kpis,
-        distributions=distributions,
-        spatial_summary=spatial_summary,
-        quality=quality,
-        selected_date=selected_date,
-    )
-    date_slug = (selected_date or "sans_date").replace("-", "")
-    col_dl1, col_dl2, col_focus, col_btn = st.columns([1.0, 1.1, 1.6, 0.9], vertical_alignment="bottom")
-    with col_dl1:
-        st.download_button(
-            "⬇️ Exporter CSV",
-            data=csv_bytes,
-            file_name=f"geovulnera_meteo_communes_{date_slug}.csv",
-            mime="text/csv",
-            key="wm_btn_export_csv",
-            use_container_width=True,
-        )
-    with col_dl2:
-        st.download_button(
-            "📄 Rapport Analytique PDF",
-            data=pdf_bytes,
-            file_name=f"geovulnera_rapport_meteo_{date_slug}.pdf",
-            mime="application/pdf",
-            key="wm_btn_export_pdf",
-            use_container_width=True,
-        )
-
-    filtered_opts = [
-        f"{row['name_fr']} ({row['province']}) — {row['commune_code']}"
-        for _, row in df_filtered.iterrows()
-    ]
-    with col_focus:
-        focus_pick = st.selectbox(
-            "Sélection pour ciblage carte :",
-            options=filtered_opts or ["Aucune commune filtrée"],
-            key="wm_tbl_focus_pick",
-        )
-    with col_btn:
-        if st.button("📍 Voir sur carte", key="wm_btn_focus_from_table", disabled=not filtered_opts, use_container_width=True):
-            chosen_code = focus_pick.split("—")[-1].strip()
-            match_opt = next((opt for opt in commune_choices if opt.endswith(chosen_code)), None)
-            if match_opt:
-                st.session_state["wm_pending_target_commune"] = match_opt
-                st.session_state["wm_pending_analysis_mode"] = "operational"
-                st.rerun()
-
-    display_cols = [
-        "commune_code",
-        "name_fr",
-        "province",
-        "milieu",
-        "population_2024",
-        "precip_mm",
-        "rain_p65",
-        "rain_p80",
-        "rain_p90",
-        "tmax_c",
-        "delta_tmax_24h",
-        "danger",
-        "temps_min",
-        "classe_trajet",
-        "score",
-        "niveau",
-        "raison",
-        "data_status",
-        "flood_zone_overlap",
-        "hydro_river_overlap",
-    ]
-    shown = df_filtered[[c for c in display_cols if c in df_filtered.columns]]
-    st.dataframe(shown, use_container_width=True, hide_index=True, height=460)
-    st.caption(f"{len(df_filtered)} / {len(df_date)} communes affichées pour la date {selected_date or 'non sélectionnée'}.")
 
 
 def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) -> None:
@@ -1347,7 +1205,7 @@ def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) ->
         for d in dates:
             vals = [r["tmax_c"] for r in by_date[d].values() if r.get("tmax_c") is not None]
             y_vals.append(round(sum(vals) / len(vals), 2) if vals else None)
-        title, y_title, color = "Évolution de la température maximale moyenne prévue (°C)", "°C", palette[2]
+        title, y_title, color = "Évolution Tmax moyenne prévue (°C)", "°C", palette[2]
     elif active_view == "combined":
         palette = RAIN_RISK_PALETTE
         y_vals = []
@@ -1358,14 +1216,14 @@ def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) ->
                 if r.get("data_status") == "DATA_AVAILABLE" and (r.get("score") or 0) >= 3
             ]
             y_vals.append(len(alerts))
-        title, y_title, color = "Communes en alerte opérationnelle (score ≥ 3, données disponibles)", "Communes", palette[2]
+        title, y_title, color = "Communes en alerte (score ≥ 3)", "Communes", palette[2]
     else:
         palette = RAIN_RISK_PALETTE
         y_vals = []
         for d in dates:
             vals = [r["precip_mm"] for r in by_date[d].values() if r.get("precip_mm") is not None]
             y_vals.append(round(sum(vals) / len(vals), 2) if vals else None)
-        title, y_title, color = "Évolution du cumul moyen de pluie prévu (mm)", "mm", palette[1]
+        title, y_title, color = "Évolution pluie moyenne prévue (mm)", "mm", palette[1]
 
     if all(v is None for v in y_vals):
         return
@@ -1380,11 +1238,14 @@ def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) ->
         )
     )
     fig.update_layout(
-        title={"text": title, "font": {"size": 13, "color": "#0F172A"}},
+        title={"text": title, "font": {"size": 13, "color": WELLNEST_PALETTE["text"]}},
         height=210,
         margin={"l": 36, "r": 20, "t": 34, "b": 24},
         paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#F8FAFC",
+        plot_bgcolor="#FFFFFF",
+        font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"]},
         yaxis_title=y_title,
     )
+    fig.update_xaxes(gridcolor=WELLNEST_PALETTE["border"])
+    fig.update_yaxes(gridcolor=WELLNEST_PALETTE["border"])
     st.plotly_chart(fig, use_container_width=True)

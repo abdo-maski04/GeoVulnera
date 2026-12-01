@@ -45,7 +45,7 @@ NAVIGATION_ICON_SVGS = {
 
 
 def _navigation_icon_label(dashboard: str) -> str:
-    svg = NAVIGATION_ICON_SVGS[dashboard].replace("currentColor", "#64748B")
+    svg = NAVIGATION_ICON_SVGS[dashboard].replace("currentColor", "#7C8B99")
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     title = next(label for key, label in DASHBOARDS if key == dashboard)
     return f"![{html.escape(title)}](data:image/svg+xml;base64,{encoded_svg})"
@@ -114,27 +114,38 @@ def render_sidebar() -> str:
         if sources_available
         else "Sources de données incomplètes"
     )
+    status_bg = "#D9F5F3" if sources_available else "#FEE2E2"
+    status_fg = "#15803D" if sources_available else "#B91C1C"
     st.sidebar.markdown(
         f"""
-        <div class='tta-sidebar-territory-card'>
-            <div class='tta-sidebar-card-label'>Territoire sélectionné</div>
-            <div class='tta-sidebar-card-select'>
-                <span>{html.escape(str(territory_label))}</span>
-            </div>
-            <div class='tta-sidebar-card-label' style='margin-top:10px;'>
-                Dernière mise à jour des données
-            </div>
-            <div class='tta-sidebar-card-date'>{html.escape(last_updated)}</div>
-            <div class='tta-sidebar-status-pill'>
-                <span class='tta-status-dot'></span>
+        <div class='tta-sidebar-navy-card'>
+            <div class='tta-sidebar-navy-label'>Territoire actif</div>
+            <div class='tta-sidebar-navy-value'>{html.escape(str(territory_label))}</div>
+            <div class='tta-sidebar-navy-meta'>Mise à jour · {html.escape(last_updated)}</div>
+            <div style='display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:{status_bg};color:{status_fg};font-size:10.5px;font-weight:700;'>
+                <span style='width:6px;height:6px;border-radius:50%;background:{status_fg};display:inline-block;'></span>
                 {html.escape(source_status)}
             </div>
         </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.sidebar.button(
+        "Monitoring système →",
+        key="sidebar_navy_action",
+        use_container_width=True,
+    ):
+        st.session_state["pending_navigation_page"] = "System Monitoring"
+        st.session_state["selected_page"] = "System Monitoring"
+        st.rerun()
+
+    st.sidebar.markdown(
+        f"""
         <div class='tta-sidebar-bottom-footer'>
             <span class='tta-settings-icon' aria-hidden='true'>
                 {NAVIGATION_ICON_SVGS["System Monitoring"]}
             </span>
-            <span class='tta-version-text'>v{html.escape(APP_VERSION)}</span>
+            <span class='tta-version-text'>GeoVulnera v{html.escape(APP_VERSION)}</span>
         </div>
         """,
         unsafe_allow_html=True,

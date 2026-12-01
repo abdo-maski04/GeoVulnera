@@ -219,12 +219,23 @@ with patch("pages.weather_map.render_map"):
         at = AppTest.from_string(script, default_timeout=60).run()
         self.assertEqual(list(at.exception), [])
 
-        # Verification du tiroir et des 10 cases (9 meteo desactivees + 1 inondation ABHL active)
-        self.assertEqual(len(at.checkbox), 10)
-        wind_boxes = [cb for cb in at.checkbox if "vent" in cb.label.lower() or "rafales" in cb.label.lower()]
-        self.assertEqual(len(wind_boxes), 2)
-        self.assertTrue(all(cb.disabled for cb in wind_boxes))
-        self.assertTrue(all(cb.help == wdl.DISABLED_LAYER_TOOLTIP for cb in wind_boxes))
+        # Accordéon replié par défaut -> 0 case ouverte tant qu'aucune section n'est ouverte
+        self.assertIsNone(at.session_state["wm_open_accordion"])
+        self.assertEqual(len(at.checkbox), 0)
+
+        # Ouverture d'une seule section ("Vent & Conditions") : cases sans données désactivées
+        at.button(key="wm_acc_btn_Vent & Conditions").click()
+        at.run(timeout=60)
+        self.assertEqual(at.session_state["wm_open_accordion"], "Vent & Conditions")
+        self.assertEqual(len(at.checkbox), 2)
+        self.assertTrue(all(cb.disabled for cb in at.checkbox))
+        self.assertTrue(all(cb.help == wdl.DISABLED_LAYER_TOOLTIP for cb in at.checkbox))
+
+        # Ouvrir une autre section ferme automatiquement la précédente (1 seule ouverte à la fois)
+        at.button(key="wm_acc_btn_Précipitations & Pluie").click()
+        at.run(timeout=60)
+        self.assertEqual(at.session_state["wm_open_accordion"], "Précipitations & Pluie")
+        self.assertEqual(len(at.checkbox), 3)
 
         # Bascule vers Carte Temperature et Carte Risque Combine
         view_radio = at.radio(key="wm_view_radio")
@@ -233,35 +244,35 @@ with patch("pages.weather_map.render_map"):
         self.assertEqual(list(at.exception), [])
         self.assertEqual(at.session_state["wm_view"], "temperature")
 
-        # Clic sur Effacer reinitialise la couche inondation active
+        # Clic sur Réinitialiser ferme l'accordéon et réinitialise les couches
         at.button(key="wm_btn_clear").click()
         at.run(timeout=60)
         self.assertEqual(list(at.exception), [])
         self.assertFalse(at.session_state["wm_chk_rain_flood"])
+        self.assertIsNone(at.session_state["wm_open_accordion"])
 
     def test_weather_ui_controls_labels_and_risk_map_routing(self):
         weather_src = (APP / "pages" / "weather_map.py").read_text(encoding="utf-8")
         for expected_ui in (
-            "COUCHES MÉTÉO & TERRITOIRE",
-            "Rechercher une couche météo...",
-            "Couches Météo",
-            "Communes (146)",
+            "Vue cartographique",
+            "Vue analytique",
+            "Alertes",
             "Précipitations & Pluie",
             "Température & Chaleur",
             "Vent & Conditions",
             "Vulnérabilité Combinée TTA",
-            "Effacer",
-            "+ Cibler une commune",
-            "Carte Sanitaire",
-            "Carte Météo",
-            "Carte Risques",
+            "↺ Réinitialiser",
+            "Risque combiné et population",
+            "Tableau par province",
+            "Tableau par milieu territorial",
+            "Points chauds détectés",
         ):
             self.assertIn(expected_ui, weather_src)
 
         risk_map_src = (APP / "pages" / "risk_map.py").read_text(encoding="utf-8")
-        idx_hist = risk_map_src.index('"🌐 Vue SIG Plein Écran (Historique)"')
-        idx_wx = risk_map_src.index('"🌦️ Carte Météo & Vulnérabilité"')
-        self.assertLess(idx_hist, idx_wx)
+        self.assertNotIn("🌐 Vue SIG Plein Écran (Historique)", risk_map_src)
+        self.assertNotIn("territorial_risk_map", risk_map_src)
+        self.assertIn("🌦️ Carte Météo & Vulnérabilité", risk_map_src)
 
     def test_palettes_commune_code_join_24h_delta_and_folium_rendering(self):
         ds = wdl.build_weather_gis_dataset(raw_records=_sample_records(), source_status="CONNECTED")
@@ -292,13 +303,13 @@ with patch("pages.weather_map.render_map"):
             target_commune_code="MA-01-511-0100",
         )
         rendered = fmap.get_root().render()
-        self.assertIn("#0F172A", rendered)
+        self.assertIn("#1E3A52", rendered)
         self.assertIn("tta-wx-ctrl-stack", rendered)
         self.assertIn("ttaWxResetExtent", rendered)
         self.assertIn("Température maximale", rendered)
         self.assertIn("Oued Loukkos", rendered)
         self.assertIn("fillOpacity", rendered)
-        self.assertIn("0.72", rendered)
+        self.assertIn("0.76", rendered)
 
         legend_html = build_dark_legend_html(legend_temp)
         self.assertIn("#BAE6FD", legend_html)
@@ -307,7 +318,10 @@ with patch("pages.weather_map.render_map"):
     def test_render_weather_vulnerability_map_smoke_empty_and_with_data(self):
         # Vérifie que la vue se rend sans exception en mode attente et avec données réelles
         ds_empty = wdl.build_weather_gis_dataset(raw_records=[], source_status="DB_UNAVAILABLE")
-        with patch("pages.weather_map.render_map") as mock_render_map:
+        with (
+            patch("pages.weather_map.render_map") as mock_render_map,
+            patch("pages.weather_map.st.plotly_chart"),
+        ):
             render_weather_vulnerability_map(dataset=ds_empty)
             self.assertEqual(mock_render_map.call_count, 1)
 
@@ -318,7 +332,7 @@ with patch("pages.weather_map.render_map"):
         ):
             render_weather_vulnerability_map(dataset=ds_data)
             self.assertEqual(mock_render_map.call_count, 1)
-            self.assertEqual(mock_chart.call_count, 1)
+            self.assertGreaterEqual(mock_chart.call_count, 1)
 
 
 if __name__ == "__main__":
