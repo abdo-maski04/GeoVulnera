@@ -34,7 +34,7 @@ def table_card(
                 )
             else:
                 col_a.markdown(
-                    f"<div style='text-align:right;'><span style='color:#087F8C; font-size:12px; font-weight:600;'>{html.escape(action_label)}</span></div>",
+                    f"<div style='text-align:right;'><span style='color:#1E3A52;background:#D9F5F3;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;'>{html.escape(action_label)}</span></div>",
                     unsafe_allow_html=True,
                 )
         else:

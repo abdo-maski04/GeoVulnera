@@ -16,3 +16,4 @@ pydeck>=0.8.0,<1.0.0
 
 # Graphiques de synthèse & KPIs
 plotly>=5.20.0,<6.0.0
+matplotlib>=3.8,<4.0

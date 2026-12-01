@@ -1,8 +1,10 @@
 
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 
 from airflow.dag_processing.dagbag import DagBag
+
+from src.tta_risk.scoring.daily import valider_resultats_risque
 
 
 class TestDailyRiskDag(unittest.TestCase):
@@ -111,6 +113,32 @@ class TestDailyRiskDag(unittest.TestCase):
                 task.trigger_rule,
                 "all_success",
             )
+
+    def test_validate_risk_results_status_contract(self):
+        pairs = {
+            ("MA-01-511-0100", date(2026, 12, 1)),
+            ("MA-01-051-0101", date(2026, 12, 1)),
+            ("MA-01-151-0323", date(2026, 12, 1)),
+        }
+        rows = [
+            ("MA-01-511-0100", date(2026, 12, 1), 0, 0, 0, "none", 1, 0, "vert", "eloignement", "DATA_AVAILABLE"),
+            ("MA-01-051-0101", date(2026, 12, 1), None, 0, None, None, 1, None, None, None, "DATA_INSUFFICIENT"),
+            ("MA-01-151-0323", date(2026, 12, 1), None, None, None, None, 3, None, None, None, "DATA_UNAVAILABLE"),
+        ]
+        report = valider_resultats_risque(rows, pairs, expected_rows=3)
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["invalid_rows"], [])
+
+        invalid_fake_zero = [
+            ("MA-01-151-0323", date(2026, 12, 1), None, None, 0, "none", 3, 0, "vert", "eloignement", "DATA_UNAVAILABLE"),
+        ]
+        bad_report = valider_resultats_risque(
+            invalid_fake_zero,
+            {("MA-01-151-0323", date(2026, 12, 1))},
+            expected_rows=1,
+        )
+        self.assertFalse(bad_report["valid"])
+        self.assertEqual(len(bad_report["invalid_rows"]), 1)
 
 
 if __name__ == "__main__":

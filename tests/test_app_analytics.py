@@ -81,7 +81,7 @@ class CommuneRankingTests(unittest.TestCase):
         rendered = _ranking_table_html([row], "001", 2024)
 
         self.assertIn("class='is-selected'", rendered)
-        self.assertIn("background:#0D5C75", rendered)
+        self.assertIn("background:#1E3A52", rendered)
         self.assertIn("background:#0A3642", RANKING_CSS)
         self.assertIn("border-radius:999px", RANKING_CSS)
 

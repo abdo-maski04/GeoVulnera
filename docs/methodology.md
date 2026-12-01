@@ -5,7 +5,7 @@
 
 ## 1. Objet
 
-Pour chaque **commune** (146) et chaque **jour** (J à J+6), produire un **score de 0 à 9**
+Pour chaque **commune** (146, identifiées par `commune_code` en texte) et chaque **jour** prévu (**J à J+2**, horizon 3 jours), produire un **score de 0 à 9**
 qui mesure la difficulté d'accès aux soins, puis une **couleur** et une **raison**.
 
 Le score combine deux choses : **le danger météo du jour** et **l'éloignement de l'hôpital le plus proche**.
@@ -15,8 +15,7 @@ Il ne s'agit **pas d'une probabilité** ni d'une alerte officielle : c'est un in
 
 ### Étape 1 — Danger pluie et danger chaleur (0 à 3)
 
-On compare la prévision aux seuils calculés sur **10 ans** d'historique (table `weather.thresholds`,
-une ligne par commune et par mois).
+On compare la prévision (Open-Meteo Forecast, horizon **3 jours**) aux seuils calculés sur **10 ans** d'historique Open-Meteo Archive (2016-01-01 à 2025-12-31, 3 653 jours dont 3 années bissextiles, table `weather.thresholds`, une ligne par commune et par mois). Historique et prévisions interrogent tous deux le **point représentatif intérieur** (`start_lat`, `start_lon`), cohérent avec OpenRouteService (`D-002`).
 
 | Niveau | Condition (pluie **ou** chaleur) |
 |---|---|
@@ -25,11 +24,11 @@ une ligne par commune et par mois).
 | 2 | valeur **≥ p80** |
 | 3 | valeur **≥ p90** |
 
-- **Pluie** : seuils calculés uniquement sur les **jours pluvieux** (≥ 1 mm).
-- **Chaleur** : seuils de la **température maximale**, par mois.
-- Si un seuil est `NULL` (moins de 20 jours pluvieux dans le mois) → **danger pluie = 0** : on ne signale pas ce qu'on ne peut pas mesurer.
+- **Pluie** : quantiles (`0.65`, `0.80`, `0.90`, interpolation linéaire `pandas`) calculés uniquement sur les **jours pluvieux** (`precipitation_sum ≥ 1,0 mm`), avec un minimum de **`MIN_RAIN_DAYS = 20` jours pluvieux** sur les 10 ans du mois considéré.
+- **Chaleur** : quantiles (`0.65`, `0.80`, `0.90`) de la **température maximale** (`temperature_2m_max`), par mois, avec un garde-fou minimal **`MIN_HEAT_DAYS = 20`** jours valides.
+- **Échantillon insuffisant / donnée manquante (`NULL`)** : lorsque le mois compte moins de 20 jours pluvieux sur 10 ans (cas fréquent en été sec : juin à août), aucun percentile artificiel n'est calculé (`rain_p65/80/90 = NULL`). Depuis les Phases 2 & 3, une donnée météo manquante ou un seuil absent ne produit **jamais** `danger = 0` ni `score = 0` (`vert`) : `danger`, `dominant`, `score`, `niveau` et `raison` restent `NULL` et la ligne reçoit explicitement `data_status = DATA_INSUFFICIENT` (seuils absents/incomplets) ou `DATA_UNAVAILABLE` (prévision ou trajet manquant). Un éventuel mode estival chaleur-seule reste soumis à validation scientifique (Hakima).
 
-**Danger météo = le maximum des deux composantes**, en conservant laquelle domine.
+**Danger météo = le maximum des deux composantes** (uniquement lorsque les deux composantes sont valides ; statut `DATA_AVAILABLE`), en conservant laquelle domine.
 
 ### Étape 2 — Classe de trajet (1 à 3)
 
@@ -90,6 +89,7 @@ Sans cette séparation, les grandes villes seraient rouges tous les jours et la 
 | Bornes 15 / 45 min **retenues** (D-015) | classe de trajet sensible au choix de bornes ; sensibilité calculée sur 6 variantes : 91 communes changent de classe, le classement non |
 | Temps de trajet **réels** OpenRouteService (146/146) | le plan B (vol d'oiseau × 1,4 ÷ 50 km/h) n'a pas été utilisé ; limite restante : pas de trafic réel, pas de route coupée |
 | Hôpitaux issus d'**OpenStreetMap** | source non officielle ; 16 des 24 hôpitaux de la liste MSPS retrouvés par le nom |
+| Données météo Open-Meteo (maille 11–25 km, point `start_lat/lon`) | un seul point intérieur par commune ne capte pas tous les microclimats (littoral méditerranéen vs atlantique, versants du Rif, vallées intérieures), et l'archive (réanalyse ERA5/ERA5-Land) diffère du modèle de prévision |
 | Population **légale 2014/2024** (HCP) | population présente ≠ population légale (saisonnalité non couverte) |
 
 ## 6. Pourquoi le score n'est pas une probabilité

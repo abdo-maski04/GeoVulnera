@@ -33,13 +33,15 @@ SET precipitation_sum  = EXCLUDED.precipitation_sum,
 
 
 def convert_df_to_rows(df):
+    # NaN pandas -> None, sinon Postgres stocke 'NaN' au lieu de NULL
+    clean = df.astype(object).where(df.notna(), None)
     rows = list(
-        df[
+        clean[
             [
                 "commune_code",
                 "date",
                 "precipitation_sum",
-                "temperature_2m_max"
+                "temperature_2m_max",
             ]
         ].itertuples(index=False, name=None)
     )
@@ -174,15 +176,15 @@ def read_forecast_with_thresholds(issued_on):
 COLONNES_RISK = (
     "commune_code", "forecast_issued_on", "target_date", "precip_mm", "tmax_c",
     "rain_level", "heat_level", "danger", "dominant",
-    "classe_trajet", "score", "niveau", "raison",
+    "classe_trajet", "score", "niveau", "raison", "data_status",
 )
 
 upsert_risk_query = """
 INSERT INTO weather.risk_daily
     (commune_code, forecast_issued_on, target_date, precip_mm, tmax_c,
      rain_level, heat_level, danger, dominant,
-     classe_trajet, score, niveau, raison)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+     classe_trajet, score, niveau, raison, data_status)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (commune_code, forecast_issued_on, target_date) DO UPDATE
 SET precip_mm     = EXCLUDED.precip_mm,
     tmax_c        = EXCLUDED.tmax_c,
@@ -194,15 +196,25 @@ SET precip_mm     = EXCLUDED.precip_mm,
     score         = EXCLUDED.score,
     niveau        = EXCLUDED.niveau,
     raison        = EXCLUDED.raison,
-    computed_at   = now();
+    data_status   = EXCLUDED.data_status,
+    computed_at   = now()
+WHERE EXCLUDED.data_status = 'DATA_AVAILABLE'
+   OR weather.risk_daily.data_status <> 'DATA_AVAILABLE';
 """
 
 
+def _infer_legacy_status(df: pd.DataFrame) -> pd.Series:
+    has_danger = df["danger"].notna() if "danger" in df.columns else pd.Series(False, index=df.index)
+    return has_danger.map(lambda ok: "DATA_AVAILABLE" if bool(ok) else "DATA_UNAVAILABLE")
+
+
 def convert_risk_df_to_rows(df):
-    # NaN pandas -> None, et types numpy -> types Python (psycopg)
-    # Les colonnes absentes du DataFrame (anciens tests) sont remplies a None :
-    # le nombre de valeurs reste 13, donc l'ordre de l'INSERT est respecte.
+    # NaN / pd.NA -> None, et types numpy -> types Python (psycopg)
+    # Les colonnes absentes du DataFrame (anciens tests) sont remplies proprement
+    # tout en inferant `data_status` si absent.
     complet = df.copy()
+    if "data_status" not in complet.columns:
+        complet["data_status"] = _infer_legacy_status(complet)
     for colonne in COLONNES_RISK:
         if colonne not in complet.columns:
             complet[colonne] = None
@@ -210,9 +222,46 @@ def convert_risk_df_to_rows(df):
     return list(clean[list(COLONNES_RISK)].itertuples(index=False, name=None))
 
 
+def _normalize_risk_row(row: tuple) -> tuple:
+    if len(row) == len(COLONNES_RISK):
+        return row
+    if len(row) == 13:
+        inferred = "DATA_AVAILABLE" if row[7] is not None else "DATA_UNAVAILABLE"
+        return (*row, inferred)
+    if len(row) == 9:
+        inferred = "DATA_AVAILABLE" if row[7] is not None else "DATA_UNAVAILABLE"
+        return (*row, None, None, None, None, inferred)
+    raise ValueError(
+        f"Ligne weather.risk_daily invalide : {len(row)} colonnes au lieu de {len(COLONNES_RISK)}"
+    )
+
+
 def load_risk_rows(rows):
+    normalized = [_normalize_risk_row(tuple(row)) for row in rows]
     with get_connection() as conn:
         with conn.cursor() as cursor:
-            cursor.executemany(upsert_risk_query, rows)
+            cursor.executemany(upsert_risk_query, normalized)
         conn.commit()
-    return len(rows)
+    return len(normalized)
+
+
+def read_risk_daily(issued_on=None):
+    """Lit les resultats de risque quotidien (derniere date d'emission par defaut)."""
+    target_issued = issued_on or get_latest_forecast_date()
+    if target_issued is None:
+        return pd.DataFrame(columns=[*COLONNES_RISK, "computed_at"])
+
+    query = """
+        SELECT commune_code, forecast_issued_on, target_date,
+               precip_mm, tmax_c, rain_level, heat_level, danger, dominant,
+               classe_trajet, score, niveau, raison, data_status, computed_at
+        FROM weather.risk_daily
+        WHERE forecast_issued_on = %s
+        ORDER BY target_date, commune_code;
+    """
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(query, (target_issued,))
+            columns = [col.name for col in cursor.description]
+            data = cursor.fetchall()
+    return pd.DataFrame(data, columns=columns)

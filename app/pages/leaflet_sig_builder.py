@@ -16,9 +16,27 @@ def generate_leaflet_sig_html(
     hazards_geojson: dict,
     isochrones_geojson: dict,
     terrain_bounds: list,
-    height: int = 780
+    height: int = 780,
+    active_layers: dict[str, bool] | None = None,
+    selected_commune_code: str | None = None,
+    embedded_mode: bool = False,
 ) -> str:
     """Génère le code HTML/CSS/JavaScript autonome pour la carte SIG professionnelle."""
+
+    layer_flags = {
+        "routes": True,
+        "communes": True,
+        "hospitals": True,
+        "origins": False,
+        "terrain": False,
+        "hydro": True,
+        "hazards": False,
+        "isochrones": False,
+    }
+    if active_layers:
+        for k, v in active_layers.items():
+            if k in layer_flags:
+                layer_flags[k] = bool(v)
 
     # Serialisation propre JSON pour injection dans le JS
     s_routes = json.dumps(routes_geojson)
@@ -29,6 +47,9 @@ def generate_leaflet_sig_html(
     s_hazards = json.dumps(hazards_geojson)
     s_isochrones = json.dumps(isochrones_geojson)
     s_bounds = json.dumps(terrain_bounds)
+    s_active_layers = json.dumps(layer_flags)
+    s_selected_code = json.dumps(selected_commune_code or "")
+    s_embedded = json.dumps(bool(embedded_mode))
 
     # Conversion de l'image de relief en base64 pour affichage offline direct et fiable dans l'iframe
     hillshade_b64 = ""
@@ -39,6 +60,159 @@ def generate_leaflet_sig_html(
         except Exception:
             hillshade_b64 = ""
     s_hillshade = json.dumps(hillshade_b64)
+
+    panel_block = (
+        '<div id="floating-dynamic-legend">'
+        '<div class="legend-head-pill">Légende des couches actives</div>'
+        '<div id="legend-content"></div>'
+        '</div>'
+        if embedded_mode
+        else """
+        <!-- Bouton réouverture du panneau si replié -->
+        <button id="panel-toggle-btn" style="display:none;" onclick="togglePanel(true)">
+            <span>🧭</span> Panneau SIG
+        </button>
+
+        <!-- Panneau flottant vertical droit -->
+        <div id="sig-panel">
+            <div class="panel-header">
+                <h3><span>🗺️</span> Exploration SIG TTA</h3>
+                <button class="panel-close-btn" onclick="togglePanel(false)" title="Replier le panneau">✕</button>
+            </div>
+            <div class="panel-body">
+
+                <!-- Section A : Filtres Géographiques -->
+                <div class="sig-accordion">
+                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
+                        <span>🔍 A. Filtres Géographiques</span>
+                        <span class="acc-arrow">▼</span>
+                    </button>
+                    <div class="sig-acc-content">
+                        <div class="filter-group">
+                            <label class="filter-label">Province / Préfecture :</label>
+                            <select id="flt-province" class="filter-select" onchange="applyFilters()">
+                                <option value="">Toutes les provinces (8)</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label class="filter-label">Focus sur une commune :</label>
+                            <select id="flt-commune" class="filter-select" onchange="applyCommuneFocus()">
+                                <option value="">Toutes les communes (146)</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label class="filter-label">Hôpital de destination :</label>
+                            <select id="flt-hospital" class="filter-select" onchange="applyFilters()">
+                                <option value="">Tous les hôpitaux</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label class="filter-label">Classe d'accès clinique :</label>
+                            <select id="flt-duration" class="filter-select" onchange="applyFilters()">
+                                <option value="">Toutes les classes</option>
+                                <option value="15">≤ 15 min (Très rapide)</option>
+                                <option value="30">15–30 min (Bonne accessibilité)</option>
+                                <option value="45">30–45 min (Intermédiaire)</option>
+                                <option value="60">45–60 min (Limitée)</option>
+                                <option value="999">> 60 min (Critique / Éloignée)</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label class="filter-label">Provenance de l'itinéraire :</label>
+                            <select id="flt-provenance" class="filter-select" onchange="applyFilters()">
+                                <option value="">Tous les statuts</option>
+                                <option value="recalc">Recalculé ORS v2 (50)</option>
+                                <option value="prot">Historique préservé v1 (96)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section B : Couches Cartographiques -->
+                <div class="sig-accordion">
+                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
+                        <span>🗂️ B. Couches Cartographiques</span>
+                        <span class="acc-arrow">▼</span>
+                    </button>
+                    <div class="sig-acc-content">
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">🛣️ Itinéraires routiers</span>
+                            <input type="checkbox" id="chk-routes" class="toggle-chk" checked onchange="toggleLayer('routes')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">🗺️ Limites communales</span>
+                            <input type="checkbox" id="chk-communes" class="toggle-chk" checked onchange="toggleLayer('communes')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">🏥 Hôpitaux publics (SVG)</span>
+                            <input type="checkbox" id="chk-hospitals" class="toggle-chk" checked onchange="toggleLayer('hospitals')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">📍 Chefs-lieux communaux</span>
+                            <input type="checkbox" id="chk-origins" class="toggle-chk" onchange="toggleLayer('origins')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">🏔️ Relief & Ombrage (MNT)</span>
+                            <input type="checkbox" id="chk-terrain" class="toggle-chk" onchange="toggleLayer('terrain')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">🌊 Réseau hydrographique & Oueds</span>
+                            <input type="checkbox" id="chk-hydro" class="toggle-chk" checked onchange="toggleLayer('hydro')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">⚠️ Contraintes morpho-topographiques</span>
+                            <input type="checkbox" id="chk-hazards" class="toggle-chk" onchange="toggleLayer('hazards')" />
+                        </div>
+                        <div class="layer-switch">
+                            <span class="layer-switch-label">⏱️ Zones estimées d'accessibilité</span>
+                            <input type="checkbox" id="chk-isochrones" class="toggle-chk" onchange="toggleLayer('isochrones')" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section C : Légende Cartographique Dynamique -->
+                <div class="sig-accordion">
+                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
+                        <span>🎨 C. Légende Dynamique</span>
+                        <span class="acc-arrow">▼</span>
+                    </button>
+                    <div class="sig-acc-content" id="legend-content"></div>
+                </div>
+
+                <!-- Section D : Fond Cartographique -->
+                <div class="sig-accordion">
+                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
+                        <span>🌐 D. Fond Cartographique</span>
+                        <span class="acc-arrow">▼</span>
+                    </button>
+                    <div class="sig-acc-content">
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="osm" checked onchange="changeBasemap('osm')" />
+                            <span>1. OpenStreetMap (Standard & Net)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="esri_sat" onchange="changeBasemap('esri_sat')" />
+                            <span>2. Image satellite (World Imagery)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="esri_topo" onchange="changeBasemap('esri_topo')" />
+                            <span>3. Topographique (Esri Topo)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="carto_light" onchange="changeBasemap('carto_light')" />
+                            <span>4. Carto Positron (Clair)</span>
+                        </label>
+                        <label class="basemap-opt">
+                            <input type="radio" name="basemap" value="carto_dark" onchange="changeBasemap('carto_dark')" />
+                            <span>5. Sombre (Dark Matter)</span>
+                        </label>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+        """
+    )
 
     html_content = f"""<!DOCTYPE html>
 <html lang="fr">
@@ -249,157 +423,36 @@ def generate_leaflet_sig_html(
             color: #334155;
         }}
         .map-ctrl-btn:hover {{ background: #f8fafc; color: #0284c7; }}
+        #floating-dynamic-legend {{
+            position: absolute;
+            bottom: 14px;
+            left: 14px;
+            z-index: 980;
+            background: rgba(255, 255, 255, 0.96);
+            border: 1px solid #E6EBEF;
+            border-radius: 14px;
+            padding: 10px 13px;
+            max-width: 280px;
+            max-height: 250px;
+            overflow-y: auto;
+            box-shadow: 0 8px 22px rgba(30, 58, 82, 0.14);
+            font-size: 11px;
+            color: #1B2B3A;
+        }}
+        .legend-head-pill {{
+            font-size: 11px;
+            font-weight: 700;
+            color: #1E3A52;
+            border-bottom: 1px solid #E6EBEF;
+            padding-bottom: 5px;
+            margin-bottom: 6px;
+        }}
     </style>
 </head>
 <body>
     <div id="map-container">
         <div id="map"></div>
-
-        <!-- Bouton réouverture du panneau si replié -->
-        <button id="panel-toggle-btn" style="display:none;" onclick="togglePanel(true)">
-            <span>🧭</span> Panneau SIG
-        </button>
-
-        <!-- Panneau flottant vertical droit -->
-        <div id="sig-panel">
-            <div class="panel-header">
-                <h3><span>🗺️</span> Exploration SIG TTA</h3>
-                <button class="panel-close-btn" onclick="togglePanel(false)" title="Replier le panneau">✕</button>
-            </div>
-            <div class="panel-body">
-
-                <!-- Section A : Filtres Géographiques -->
-                <div class="sig-accordion">
-                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🔍 A. Filtres Géographiques</span>
-                        <span class="acc-arrow">▼</span>
-                    </button>
-                    <div class="sig-acc-content">
-                        <div class="filter-group">
-                            <label class="filter-label">Province / Préfecture :</label>
-                            <select id="flt-province" class="filter-select" onchange="applyFilters()">
-                                <option value="">Toutes les provinces (8)</option>
-                            </select>
-                        </div>
-                        <div class="filter-group">
-                            <label class="filter-label">Focus sur une commune :</label>
-                            <select id="flt-commune" class="filter-select" onchange="applyCommuneFocus()">
-                                <option value="">Toutes les communes (146)</option>
-                            </select>
-                        </div>
-                        <div class="filter-group">
-                            <label class="filter-label">Hôpital de destination :</label>
-                            <select id="flt-hospital" class="filter-select" onchange="applyFilters()">
-                                <option value="">Tous les hôpitaux</option>
-                            </select>
-                        </div>
-                        <div class="filter-group">
-                            <label class="filter-label">Classe d'accès clinique :</label>
-                            <select id="flt-duration" class="filter-select" onchange="applyFilters()">
-                                <option value="">Toutes les classes</option>
-                                <option value="15">≤ 15 min (Très rapide)</option>
-                                <option value="30">15–30 min (Bonne accessibilité)</option>
-                                <option value="45">30–45 min (Intermédiaire)</option>
-                                <option value="60">45–60 min (Limitée)</option>
-                                <option value="999">> 60 min (Critique / Éloignée)</option>
-                            </select>
-                        </div>
-                        <div class="filter-group">
-                            <label class="filter-label">Provenance de l'itinéraire :</label>
-                            <select id="flt-provenance" class="filter-select" onchange="applyFilters()">
-                                <option value="">Tous les statuts</option>
-                                <option value="recalc">Recalculé ORS v2 (50)</option>
-                                <option value="prot">Historique préservé v1 (96)</option>
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Section B : Couches Cartographiques -->
-                <div class="sig-accordion">
-                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🗂️ B. Couches Cartographiques</span>
-                        <span class="acc-arrow">▼</span>
-                    </button>
-                    <div class="sig-acc-content">
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">🛣️ Itinéraires routiers</span>
-                            <input type="checkbox" id="chk-routes" class="toggle-chk" checked onchange="toggleLayer('routes')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">🗺️ Limites communales</span>
-                            <input type="checkbox" id="chk-communes" class="toggle-chk" checked onchange="toggleLayer('communes')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">🏥 Hôpitaux publics (SVG)</span>
-                            <input type="checkbox" id="chk-hospitals" class="toggle-chk" checked onchange="toggleLayer('hospitals')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">📍 Chefs-lieux communaux</span>
-                            <input type="checkbox" id="chk-origins" class="toggle-chk" onchange="toggleLayer('origins')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">🏔️ Relief & Ombrage (MNT)</span>
-                            <input type="checkbox" id="chk-terrain" class="toggle-chk" onchange="toggleLayer('terrain')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">🌊 Réseau hydrographique & Oueds</span>
-                            <input type="checkbox" id="chk-hydro" class="toggle-chk" checked onchange="toggleLayer('hydro')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">⚠️ Contraintes morpho-topographiques</span>
-                            <input type="checkbox" id="chk-hazards" class="toggle-chk" onchange="toggleLayer('hazards')" />
-                        </div>
-                        <div class="layer-switch">
-                            <span class="layer-switch-label">⏱️ Zones estimées d'accessibilité</span>
-                            <input type="checkbox" id="chk-isochrones" class="toggle-chk" onchange="toggleLayer('isochrones')" />
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Section C : Légende Cartographique Dynamique -->
-                <div class="sig-accordion">
-                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🎨 C. Légende Dynamique</span>
-                        <span class="acc-arrow">▼</span>
-                    </button>
-                    <div class="sig-acc-content" id="legend-content">
-                        <!-- Généré dynamiquement en JS selon les couches actives -->
-                    </div>
-                </div>
-
-                <!-- Section D : Fond Cartographique -->
-                <div class="sig-accordion">
-                    <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🌐 D. Fond Cartographique</span>
-                        <span class="acc-arrow">▼</span>
-                    </button>
-                    <div class="sig-acc-content">
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="osm" checked onchange="changeBasemap('osm')" />
-                            <span>1. OpenStreetMap (Standard & Net)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="esri_sat" onchange="changeBasemap('esri_sat')" />
-                            <span>2. Image satellite (World Imagery)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="esri_topo" onchange="changeBasemap('esri_topo')" />
-                            <span>3. Topographique (Esri Topo)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="carto_light" onchange="changeBasemap('carto_light')" />
-                            <span>4. Carto Positron (Clair)</span>
-                        </label>
-                        <label class="basemap-opt">
-                            <input type="radio" name="basemap" value="carto_dark" onchange="changeBasemap('carto_dark')" />
-                            <span>5. Sombre (Dark Matter)</span>
-                        </label>
-                    </div>
-                </div>
-
-            </div>
-        </div>
+        {panel_block}
     </div>
 
     <!-- Message de secours si Leaflet ne charge pas -->
@@ -427,6 +480,9 @@ def generate_leaflet_sig_html(
         const isochronesData = {s_isochrones};
         const terrainBounds = {s_bounds}; // [west, south, east, north]
         const hillshadeB64 = {s_hillshade};
+        const activeLayerFlags = {s_active_layers};
+        const selectedCommuneCode = {s_selected_code};
+        const embeddedMode = {s_embedded};
 
         // 1. Initialisation carte Leaflet
         const map = L.map('map', {{
@@ -449,7 +505,7 @@ def generate_leaflet_sig_html(
 
         // Contrôles personnalisés
         L.control.zoom({{ position: 'topleft' }}).addTo(map);
-        L.control.scale({{ position: 'bottomleft', metric: true, imperial: false }}).addTo(map);
+        L.control.scale({{ position: embeddedMode ? 'bottomright' : 'bottomleft', metric: true, imperial: false }}).addTo(map);
 
         // Bouton Recenter
         const recenterBtn = L.control({{ position: 'topleft' }});
@@ -487,7 +543,7 @@ def generate_leaflet_sig_html(
                 maxZoom: 20
             }})
         }};
-        let currentBasemap = basemaps.osm.addTo(map);
+        let currentBasemap = (embeddedMode ? basemaps.carto_light : basemaps.osm).addTo(map);
 
         function changeBasemap(key) {{
             if (currentBasemap) {{
@@ -855,11 +911,23 @@ def generate_leaflet_sig_html(
             }});
         }}
 
-        // Activer les couches initiales de manière résiliente
-        try {{ if (layers.hydro) layers.hydro.addTo(map); }} catch(err) {{ console.warn("Erreur couche hydro :", err); }}
-        try {{ if (layers.communes) layers.communes.addTo(map); }} catch(err) {{ console.warn("Erreur couche communes :", err); }}
-        try {{ if (layers.routes) layers.routes.addTo(map); }} catch(err) {{ console.warn("Erreur couche routes :", err); }}
-        try {{ if (layers.hospitals) layers.hospitals.addTo(map); }} catch(err) {{ console.warn("Erreur couche hôpitaux :", err); }}
+        // Activer exactement les couches cochées
+        Object.keys(activeLayerFlags).forEach(function(k) {{
+            try {{
+                if (activeLayerFlags[k] && layers[k]) {{
+                    layers[k].addTo(map);
+                }}
+            }} catch(err) {{
+                console.warn("Erreur couche " + k + " :", err);
+            }}
+        }});
+        if (selectedCommuneCode && communeLayersByCode[selectedCommuneCode]) {{
+            setTimeout(function() {{
+                try {{
+                    map.fitBounds(communeLayersByCode[selectedCommuneCode].getBounds(), {{ padding: [50, 50], maxZoom: 11 }});
+                }} catch(err) {{}}
+            }}, 250);
+        }}
 
         // 5. Fonctions d'interaction UI
         function togglePanel(open) {{
@@ -904,6 +972,7 @@ def generate_leaflet_sig_html(
             const hospSelect = document.getElementById('flt-hospital');
             const hospSet = new Set();
 
+            if (!comSelect || !provSelect || !hospSelect) return;
             if (routesData && routesData.features) {{
                 // Trier par nom
                 const sortedFeats = routesData.features.slice().sort((a,b) => (a.properties.name_fr || '').localeCompare(b.properties.name_fr || ''));
@@ -988,12 +1057,18 @@ def generate_leaflet_sig_html(
             const container = document.getElementById('legend-content');
             let html = '';
 
-            const chkRoutes = document.getElementById('chk-routes').checked;
-            const chkHosp = document.getElementById('chk-hospitals').checked;
-            const chkHydro = document.getElementById('chk-hydro').checked;
-            const chkHazards = document.getElementById('chk-hazards').checked;
-            const chkIso = document.getElementById('chk-isochrones').checked;
-            const chkCommunes = document.getElementById('chk-communes').checked;
+            const isOn = function(key) {{
+                const el = document.getElementById('chk-' + key);
+                return el ? el.checked : Boolean(activeLayerFlags[key]);
+            }};
+            const chkRoutes = isOn('routes');
+            const chkHosp = isOn('hospitals');
+            const chkHydro = isOn('hydro');
+            const chkHazards = isOn('hazards');
+            const chkIso = isOn('isochrones');
+            const chkCommunes = isOn('communes');
+            const chkTerrain = isOn('terrain');
+            const chkOrigins = isOn('origins');
 
             if (chkRoutes) {{
                 html += `
@@ -1050,7 +1125,13 @@ def generate_leaflet_sig_html(
                 `;
             }}
 
-            container.innerHTML = html;
+            if (chkTerrain) {{
+                html += `<div class="legend-item" style="margin-top:6px;"><span class="legend-box" style="background:linear-gradient(90deg,#1E3A52,#8BE3E0);"></span> <span>Relief MNT (Copernicus)</span></div>`;
+            }}
+            if (chkOrigins) {{
+                html += `<div class="legend-item"><span class="legend-icon" style="background:#1E3A52;width:9px;height:9px;border-radius:50%;"></span> <span>Chefs-lieux communaux</span></div>`;
+            }}
+            container.innerHTML = html || '<div style="color:#7C8B99;font-size:11px;">Aucune couche active</div>';
         }}
         try {{
             updateLegend();

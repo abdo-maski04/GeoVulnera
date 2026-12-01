@@ -139,45 +139,45 @@ body:has(.tta-ranking) .tta-ranking-heading {
     display:flex; align-items:center; gap:.75rem; margin:.25rem 0 .125rem;
 }
 body:has(.tta-ranking) .tta-ranking-heading > svg {
-    width:1.75rem; height:1.75rem; color:#0D5C75; flex:0 0 1.75rem;
+    width:1.75rem; height:1.75rem; color:#1E3A52; flex:0 0 1.75rem;
 }
 body:has(.tta-ranking) .tta-ranking-heading h1 {
-    margin:0; color:#0F172A; font-size:clamp(1.25rem, 2vw, 1.6rem);
+    margin:0; color:#1B2B3A; font-size:clamp(1.25rem, 2vw, 1.6rem);
     font-weight:750;
 }
 body:has(.tta-ranking) .tta-ranking-subtitle {
-    margin:.125rem 0 .875rem; color:#64748B; font-size:.75rem;
+    margin:.125rem 0 .875rem; color:#7C8B99; font-size:.75rem;
 }
 body:has(.tta-ranking) .tta-ranking-section-title {
     display:flex; align-items:center; gap:.5rem;
-    color:#0F172A; font-size:.95rem; font-weight:700; margin:.125rem 0 .625rem;
+    color:#1B2B3A; font-size:.95rem; font-weight:700; margin:.125rem 0 .625rem;
 }
 body:has(.tta-ranking) .tta-ranking-section-title svg {
-    width:1.125rem; height:1.125rem; color:#0D5C75;
+    width:1.125rem; height:1.125rem; color:#1E3A52;
 }
 body:has(.tta-ranking) .tta-ranking-kpi {
     display:flex; align-items:center; gap:.75rem; min-height:92px; height:100%;
     padding:clamp(.65rem, 1vw, .85rem); background:#FFFFFF;
-    border:1px solid #E2E8F0; border-radius:.625rem;
+    border:1px solid #E6EBEF; border-radius:.625rem;
     box-shadow:0 .125rem .5rem rgba(15,23,42,.04);
 }
 body:has(.tta-ranking) .tta-ranking-kpi-icon {
     display:flex; align-items:center; justify-content:center;
     width:2.625rem; height:2.625rem; flex:0 0 2.625rem; border-radius:.5625rem;
-    background:#E6F3F4; color:#0D5C75;
+    background:#D9F5F3; color:#1E3A52;
 }
 body:has(.tta-ranking) .tta-ranking-kpi-icon svg {
     width:1.45rem; height:1.45rem;
 }
 body:has(.tta-ranking) .tta-ranking-kpi-value {
-    color:#0F172A; font-size:clamp(1.15rem, 1.6vw, 1.45rem);
+    color:#1B2B3A; font-size:clamp(1.15rem, 1.6vw, 1.45rem);
     font-weight:750; line-height:1.05;
 }
 body:has(.tta-ranking) .tta-ranking-kpi-label {
     color:#334155; font-size:.7rem; font-weight:650; margin-top:.2rem;
 }
 body:has(.tta-ranking) .tta-ranking-kpi-description {
-    color:#64748B; font-size:.62rem; line-height:1.25; margin-top:.125rem;
+    color:#7C8B99; font-size:.62rem; line-height:1.25; margin-top:.125rem;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 body:has(.tta-ranking) .st-key-ranking-filters,
@@ -187,28 +187,28 @@ body:has(.tta-ranking) .st-key-ranking-chart-top,
 body:has(.tta-ranking) .st-key-ranking-chart-bottom,
 body:has(.tta-ranking) .st-key-ranking-chart-province {
     box-sizing:border-box; width:100%; min-width:0; height:auto;
-    background:#FFFFFF; border:1px solid #E2E8F0; border-radius:.625rem;
+    background:#FFFFFF; border:1px solid #E6EBEF; border-radius:.625rem;
     padding:clamp(.65rem, 1vw, .9rem);
     box-shadow:0 .125rem .5rem rgba(15,23,42,.04);
 }
 body:has(.tta-ranking) .tta-ranking-filter-heading {
     color:#334155; font-size:.7rem; font-weight:700;
-    padding:.45rem 0 .3rem; border-bottom:1px solid #E2E8F0;
+    padding:.45rem 0 .3rem; border-bottom:1px solid #E6EBEF;
     margin-bottom:.5rem;
 }
 body:has(.tta-ranking) .tta-ranking-filter-heading svg {
     width:.95rem; height:.95rem; margin-right:.3rem; vertical-align:middle;
-    color:#0D5C75;
+    color:#1E3A52;
 }
 body:has(.tta-ranking) .tta-ranking-preview-name {
-    color:#0F172A; font-size:1.125rem; font-weight:750; margin:.3rem 0 .75rem;
+    color:#1B2B3A; font-size:1.125rem; font-weight:750; margin:.3rem 0 .75rem;
 }
 body:has(.tta-ranking) .tta-ranking-preview-line {
     display:flex; align-items:center; gap:.45rem; color:#475569;
     font-size:.7rem; margin:.45rem 0;
 }
 body:has(.tta-ranking) .tta-ranking-preview-line svg {
-    width:.95rem; height:.95rem; color:#0D5C75; flex:0 0 .95rem;
+    width:.95rem; height:.95rem; color:#1E3A52; flex:0 0 .95rem;
 }
 body:has(.tta-ranking) .tta-ranking-type {
     display:flex; align-items:center; gap:.45rem; padding:.25rem 0;
@@ -222,7 +222,7 @@ body:has(.tta-ranking) .tta-ranking-type-badge svg {
     width:.75rem; height:.75rem;
 }
 body:has(.tta-ranking) .tta-ranking-type-count {
-    margin-left:auto; color:#0F172A; font-weight:700;
+    margin-left:auto; color:#1B2B3A; font-weight:700;
 }
 body:has(.tta-ranking) .tta-ranking-future {
     display:flex; gap:.5rem; align-items:center; margin-top:.875rem;
@@ -234,7 +234,7 @@ body:has(.tta-ranking) .tta-ranking-future svg {
 }
 body:has(.tta-ranking) .tta-ranking-table-wrap {
     width:100%; max-height:410px; overflow-y:auto;
-    border:1px solid #E2E8F0; border-radius:.5rem; background:#FFFFFF;
+    border:1px solid #E6EBEF; border-radius:.5rem; background:#FFFFFF;
 }
 body:has(.tta-ranking) .tta-ranking-table {
     width:100%; table-layout:fixed; border-collapse:separate;
@@ -254,10 +254,10 @@ body:has(.tta-ranking) .tta-ranking-table thead th:last-child {
 body:has(.tta-ranking) .tta-ranking-table tbody td {
     padding:.5rem .45rem; color:#1E293B;
     white-space:normal; overflow-wrap:anywhere;
-    border-bottom:1px solid #E2E8F0;
+    border-bottom:1px solid #E6EBEF;
 }
 body:has(.tta-ranking) .tta-ranking-table tbody tr:nth-child(even) {
-    background:#F8FAFC;
+    background:#F4F7F9;
 }
 body:has(.tta-ranking) .tta-ranking-table tbody tr:hover {
     background:#EFF6F7;
@@ -266,7 +266,7 @@ body:has(.tta-ranking) .tta-ranking-table tbody tr.is-selected {
     background:#E6F4F1 !important;
 }
 body:has(.tta-ranking) .tta-ranking-table tbody tr.is-selected td:first-child {
-    border-left:.2rem solid #0D5C75;
+    border-left:.2rem solid #1E3A52;
 }
 body:has(.tta-ranking) .tta-ranking-env-badge {
     display:inline-flex; align-items:center; padding:.15rem .6rem;
@@ -275,7 +275,7 @@ body:has(.tta-ranking) .tta-ranking-env-badge {
 }
 body:has(.tta-ranking) [data-testid="stBaseButton-primary"],
 body:has(.tta-ranking) button[kind="primary"] {
-    background:#0D5C75 !important; color:#FFFFFF !important;
+    background:#1E3A52 !important; color:#FFFFFF !important;
     border:0 !important;
 }
 body:has(.tta-ranking) [data-testid="stBaseButton-primary"]:hover,
@@ -284,7 +284,7 @@ body:has(.tta-ranking) button[kind="primary"]:hover {
 }
 body:has(.tta-ranking) .stForm button[kind="primary"],
 body:has(.tta-ranking) .stFormSubmitButton {
-    background:#0D5C75 !important; color:#FFFFFF !important;
+    background:#1E3A52 !important; color:#FFFFFF !important;
     border:none !important;
 }
 body:has(.tta-ranking) .stForm button[kind="primary"]:hover,
@@ -500,7 +500,7 @@ def _ranking_table_html(
     )
     header_html = "".join(f"<th>{html.escape(label)}</th>" for label in headers)
     environment_colors = {
-        "Urbain": "#0D5C75",
+        "Urbain": "#1E3A52",
         "Mixte": "#16A34A",
         "Rural": "#D97706",
     }
@@ -516,7 +516,7 @@ def _ranking_table_html(
             f"<td>{html.escape(str(row['Commune']))}</td>"
             f"<td>{html.escape(str(row['Province']))}</td>"
             "<td><span class='tta-ranking-env-badge' "
-            f"style='background:{environment_colors.get(row['Milieu'], '#64748B')}'>"
+            f"style='background:{environment_colors.get(row['Milieu'], '#7C8B99')}'>"
             f"{html.escape(str(row['Milieu']))}</span></td>"
             f"<td>{_fmt(population) if population is not None else '—'}</td>"
             f"<td>{row['Total établissements']}</td>"
@@ -541,7 +541,7 @@ def _chart(fig: go.Figure, height: int = 300) -> None:
         margin={"l": 38, "r": 18, "t": 42, "b": 38},
         paper_bgcolor=THEME.surface,
         plot_bgcolor=THEME.surface,
-        font={"family": "Inter, Segoe UI, sans-serif", "size": 11, "color": THEME.text},
+        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 11, "color": THEME.text},
         legend={"orientation": "h", "y": 1.08, "x": 0},
     )
     fig.update_xaxes(gridcolor=THEME.border, zeroline=False)
@@ -715,9 +715,9 @@ def render_commune_ranking(communes: list[dict], facilities: list[dict]) -> None
             )
 
     kpi_items = [
-        ("Total Communes", len(rows), "Communes incluses dans l’analyse régionale.", "communes", "#E6F3F4"),
+        ("Total Communes", len(rows), "Communes incluses dans l’analyse régionale.", "communes", "#D9F5F3"),
         ("Établissements Associés", sum(row["Total établissements"] for row in rows), "Établissements rattachés à une commune.", "facilities", "#EAF2FF"),
-        ("Provinces", len({row["Province"] for row in rows}), "Provinces et préfectures représentées.", "province", "#E6F3F4"),
+        ("Provinces", len({row["Province"] for row in rows}), "Provinces et préfectures représentées.", "province", "#D9F5F3"),
         ("Établissements Non Associés", sum(facility.get("commune_code") is None for facility in facilities), "Hors des polygones communaux.", "unassigned", "#F1F5F9"),
     ]
     kpi_columns = st.columns(4)
@@ -1077,13 +1077,13 @@ def _ranking_chart(fig: go.Figure, height: int = 290) -> None:
         margin={"l": 10, "r": 20, "t": 30, "b": 20},
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FFFFFF",
-        font={"family": "Inter, Segoe UI, sans-serif", "size": 9, "color": "#334155"},
+        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 9, "color": "#334155"},
         autosize=True,
         showlegend=(len(fig.data) > 1),
         legend={"orientation": "h", "y": 1.04, "x": 0},
     )
-    fig.update_xaxes(gridcolor="#E2E8F0", zeroline=False)
-    fig.update_yaxes(gridcolor="#E2E8F0", zeroline=False)
+    fig.update_xaxes(gridcolor="#E6EBEF", zeroline=False)
+    fig.update_yaxes(gridcolor="#E6EBEF", zeroline=False)
     st.plotly_chart(
         fig,
         use_container_width=True,
@@ -1180,18 +1180,18 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
     DETAILS_CSS = """
     <style>
     body:has(.tta-details) .tta-details-breadcrumb {
-        display:flex; align-items:center; gap:.5rem; color:#64748B; font-size:.75rem;
+        display:flex; align-items:center; gap:.5rem; color:#7C8B99; font-size:.75rem;
         margin:.25rem 0 .5rem;
     }
-    body:has(.tta-details) .tta-details-breadcrumb svg { width:1rem; height:1rem; color:#0D5C75; }
-    body:has(.tta-details) .tta-details-breadcrumb span.tta-details-current { color:#0F172A; font-weight:700; }
+    body:has(.tta-details) .tta-details-breadcrumb svg { width:1rem; height:1rem; color:#1E3A52; }
+    body:has(.tta-details) .tta-details-breadcrumb span.tta-details-current { color:#1B2B3A; font-weight:700; }
     body:has(.tta-details) .tta-details-title-group { display:flex; align-items:center; gap:.75rem; }
-    body:has(.tta-details) .tta-details-title-group svg { width:1.5rem; height:1.5rem; color:#0D5C75; }
+    body:has(.tta-details) .tta-details-title-group svg { width:1.5rem; height:1.5rem; color:#1E3A52; }
     body:has(.tta-details) .tta-details-title-group h1 {
-        margin:0; color:#0F172A; font-size:1.5rem; font-weight:750; line-height:1.2;
+        margin:0; color:#1B2B3A; font-size:1.5rem; font-weight:750; line-height:1.2;
     }
     body:has(.tta-details) .tta-details-title-group p {
-        margin:0; color:#64748B; font-size:.8rem; line-height:1.4;
+        margin:0; color:#7C8B99; font-size:.8rem; line-height:1.4;
     }
     body:has(.tta-details) .tta-details-hero {
         display:flex; gap:1.5rem; align-items:flex-start;
@@ -1201,13 +1201,13 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
     }
     body:has(.tta-details) .tta-details-hero-thumb {
         flex:0 0 140px; width:140px; height:110px; border-radius:10px;
-        background:#FFFFFF; border:1px solid #E2E8F0; display:flex;
+        background:#FFFFFF; border:1px solid #E6EBEF; display:flex;
         align-items:center; justify-content:center; overflow:hidden;
     }
-    body:has(.tta-details) .tta-details-hero-thumb svg { width:48px; height:48px; color:#0D5C75; }
+    body:has(.tta-details) .tta-details-hero-thumb svg { width:48px; height:48px; color:#1E3A52; }
     body:has(.tta-details) .tta-details-hero-center { flex:1; min-width:0; }
     body:has(.tta-details) .tta-details-hero-name {
-        color:#0F172A; font-size:1.75rem; font-weight:800; line-height:1.2; margin:0 0 .25rem;
+        color:#1B2B3A; font-size:1.75rem; font-weight:800; line-height:1.2; margin:0 0 .25rem;
     }
     body:has(.tta-details) .tta-details-hero-meta {
         color:#475569; font-size:.85rem; display:flex; gap:1rem; flex-wrap:wrap; margin:0 0 .625rem;
@@ -1218,20 +1218,20 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         padding:.2rem .7rem; border-radius:999px; font-size:.75rem; font-weight:700; color:#FFFFFF;
     }
     body:has(.tta-details) .tta-details-hero-note {
-        color:#64748B; font-size:.8rem; margin:.35rem 0 0;
+        color:#7C8B99; font-size:.8rem; margin:.35rem 0 0;
     }
     body:has(.tta-details) .tta-details-kpi {
-        background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px;
+        background:#FFFFFF; border:1px solid #E6EBEF; border-radius:10px;
         padding:.85rem 1rem; height:100%; min-height:92px; box-sizing:border-box;
         box-shadow:0 1px 3px rgba(15,23,42,.04);
     }
     body:has(.tta-details) .tta-details-kpi-icon {
         display:flex; align-items:center; justify-content:center;
-        width:2.25rem; height:2.25rem; border-radius:.5625rem; background:#E6F3F4; color:#0D5C75;
+        width:2.25rem; height:2.25rem; border-radius:.5625rem; background:#D9F5F3; color:#1E3A52;
     }
     body:has(.tta-details) .tta-details-kpi-icon svg { width:1.25rem; height:1.25rem; }
     body:has(.tta-details) .tta-details-kpi-value {
-        color:#0F172A; font-size:1.5rem; font-weight:800; line-height:1.15; margin:.25rem 0 .125rem;
+        color:#1B2B3A; font-size:1.5rem; font-weight:800; line-height:1.15; margin:.25rem 0 .125rem;
     }
     body:has(.tta-details) .tta-details-kpi-label {
         color:#475569; font-size:.7rem; font-weight:700; line-height:1.3; margin:0;
@@ -1242,21 +1242,21 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
     }
     body:has(.tta-details) .tta-details-card {
-        background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px;
+        background:#FFFFFF; border:1px solid #E6EBEF; border-radius:10px;
         padding:1rem; height:100%; min-height:0; box-sizing:border-box;
         box-shadow:0 1px 3px rgba(15,23,42,.04);
     }
     body:has(.tta-details) .tta-details-card-title {
-        display:flex; align-items:center; gap:.5rem; color:#0F172A;
+        display:flex; align-items:center; gap:.5rem; color:#1B2B3A;
         font-size:.95rem; font-weight:750; margin:0 0 .75rem;
     }
-    body:has(.tta-details) .tta-details-card-title svg { width:1.125rem; height:1.125rem; color:#0D5C75; }
-    body:has(.tta-details) .tta-details-map-wrap { width:100%; height:420px; border-radius:8px; overflow:hidden; border:1px solid #E2E8F0; }
+    body:has(.tta-details) .tta-details-card-title svg { width:1.125rem; height:1.125rem; color:#1E3A52; }
+    body:has(.tta-details) .tta-details-map-wrap { width:100%; height:420px; border-radius:8px; overflow:hidden; border:1px solid #E6EBEF; }
     body:has(.tta-details) .tta-details-empty {
-        background:#FFFFFF; border:1px dashed #E2E8F0; border-radius:10px;
-        color:#64748B; padding:2rem; text-align:center;
+        background:#FFFFFF; border:1px dashed #E6EBEF; border-radius:10px;
+        color:#7C8B99; padding:2rem; text-align:center;
     }
-    body:has(.tta-details) .tta-details-table-wrap { width:100%; overflow:auto; border-radius:8px; border:1px solid #E2E8F0; }
+    body:has(.tta-details) .tta-details-table-wrap { width:100%; overflow:auto; border-radius:8px; border:1px solid #E6EBEF; }
     body:has(.tta-details) .tta-details-table { width:100%; border-collapse:separate; border-spacing:0; font-size:.75rem; color:#1E293B; }
     body:has(.tta-details) .tta-details-table thead th {
         background:#0A3642; color:#FFFFFF; font-weight:700; text-align:left;
@@ -1266,7 +1266,7 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         padding:.5rem .5rem; border-bottom:1px solid #F1F5F9; vertical-align:top;
     }
     body:has(.tta-details) .tta-details-table tbody tr:last-child td { border-bottom:0; }
-    body:has(.tta-details) .tta-details-table tbody tr:nth-child(even) { background:#F8FAFC; }
+    body:has(.tta-details) .tta-details-table tbody tr:nth-child(even) { background:#F4F7F9; }
     body:has(.tta-details) .tta-details-facility-badge {
         display:inline-flex; align-items:center; justify-content:center;
         width:1.5rem; height:1.5rem; border-radius:50%; color:#FFFFFF; font-size:.7rem;
@@ -1275,7 +1275,7 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px;
         padding:.85rem 1rem; margin:1.25rem 0 0; display:flex; align-items:flex-start; gap:.75rem;
     }
-    body:has(.tta-details) .tta-details-info-banner svg { width:1.25rem; height:1.25rem; color:#0D5C75; flex:0 0 1.25rem; margin-top:.05rem; }
+    body:has(.tta-details) .tta-details-info-banner svg { width:1.25rem; height:1.25rem; color:#1E3A52; flex:0 0 1.25rem; margin-top:.05rem; }
     body:has(.tta-details) .tta-details-info-banner p { color:#1E3A5F; font-size:.85rem; line-height:1.5; margin:0; }
     body:has(.tta-details) [data-testid="stHorizontalBlock"] > [data-testid="column"] {
         width:auto !important; min-width:0 !important; flex:none !important;
@@ -1358,8 +1358,8 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
             str(f.get("facility_type", "healthcare_unspecified")) for f in commune_facilities
         )
 
-    milieu_pill_colors = {"Urbain": "#0D5C75", "Mixte": "#16A34A", "Rural": "#D97706"}
-    milieu_pill_color = milieu_pill_colors.get(milieu, "#64748B")
+    milieu_pill_colors = {"Urbain": "#1E3A52", "Mixte": "#16A34A", "Rural": "#D97706"}
+    milieu_pill_color = milieu_pill_colors.get(milieu, "#7C8B99")
 
     thumb_svg = (
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
@@ -1390,8 +1390,8 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         st.markdown(
             f"<span class='tta-details-hero-pill' style='background:{milieu_pill_color}'>"
             f"{html.escape(str(milieu))}</span>"
-            f" <span style='font-size:.85rem; color:#64748B;'>|</span>"
-            f" <span style='font-size:.85rem; color:#64748B;'>Région : Tanger-Tétouan-Al Hoceïma</span>",
+            f" <span style='font-size:.85rem; color:#7C8B99;'>|</span>"
+            f" <span style='font-size:.85rem; color:#7C8B99;'>Région : Tanger-Tétouan-Al Hoceïma</span>",
             unsafe_allow_html=True,
         )
         st.markdown(
@@ -1497,35 +1497,35 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
             if item["icon"] == "population":
                 icon_svg = (
                     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
-                    "stroke='#0D5C75' stroke-width='1.75' stroke-linecap='round' "
+                    "stroke='#1E3A52' stroke-width='1.75' stroke-linecap='round' "
                     "stroke-linejoin='round' aria-hidden='true'>"
                     "<circle cx='12' cy='12' r='9'/><path d='M12 8v4m0 4h.01'/></svg>"
                 )
             elif item["icon"] == "trend":
                 icon_svg = (
                     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
-                    "stroke='#0D5C75' stroke-width='1.75' stroke-linecap='round' "
+                    "stroke='#1E3A52' stroke-width='1.75' stroke-linecap='round' "
                     "stroke-linejoin='round' aria-hidden='true'>"
                     "<path d='M17 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.8a4 4 0 0 1 0 7.6m2 4h1a4 4 0 0 1 3 2.8V21'/></svg>"
                 )
             elif item["icon"] == "area":
                 icon_svg = (
                     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
-                    "stroke='#0D5C75' stroke-width='1.75' stroke-linecap='round' "
+                    "stroke='#1E3A52' stroke-width='1.75' stroke-linecap='round' "
                     "stroke-linejoin='round' aria-hidden='true'>"
                     "<path d='M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9Z'/></svg>"
                 )
             elif item["icon"] == "density":
                 icon_svg = (
                     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
-                    "stroke='#0D5C75' stroke-width='1.75' stroke-linecap='round' "
+                    "stroke='#1E3A52' stroke-width='1.75' stroke-linecap='round' "
                     "stroke-linejoin='round' aria-hidden='true'>"
                     "<circle cx='12' cy='12' r='9'/><path d='M12 8v4m0 4h.01'/></svg>"
                 )
             else:
                 icon_svg = (
                     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
-                    "stroke='#0D5C75' stroke-width='1.75' stroke-linecap='round' "
+                    "stroke='#1E3A52' stroke-width='1.75' stroke-linecap='round' "
                     "stroke-linejoin='round' aria-hidden='true'>"
                     "<path d='M12 5v14M5 12h14'/></svg>"
                 )
@@ -1618,7 +1618,7 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
                 x=["Population"],
                 y=[population_2024],
                 name="2024",
-                marker_color="#0D5C75",
+                marker_color="#1E3A52",
                 text=[_fmt_int(population_2024)],
                 textposition="outside",
                 cliponaxis=False,
@@ -1629,11 +1629,11 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
                 barmode="group",
                 paper_bgcolor="#FFFFFF",
                 plot_bgcolor="#FFFFFF",
-                font={"family": "Inter, Segoe UI, sans-serif", "size": 10, "color": "#334155"},
+                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10, "color": "#334155"},
                 showlegend=True,
                 legend={"orientation": "h", "y": 1.02, "x": 0},
-                xaxis={"gridcolor": "#E2E8F0", "zeroline": False, "tickfont": {"size": 9}},
-                yaxis={"gridcolor": "#E2E8F0", "zeroline": False, "tickfont": {"size": 9}},
+                xaxis={"gridcolor": "#E6EBEF", "zeroline": False, "tickfont": {"size": 9}},
+                yaxis={"gridcolor": "#E6EBEF", "zeroline": False, "tickfont": {"size": 9}},
             )
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "responsive": True})
         else:
@@ -1695,16 +1695,16 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
                 margin={"l": 8, "r": 8, "t": 8, "b": 8},
                 paper_bgcolor="#FFFFFF",
                 plot_bgcolor="#FFFFFF",
-                font={"family": "Inter, Segoe UI, sans-serif", "size": 10, "color": "#334155"},
+                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10, "color": "#334155"},
                 showlegend=False,
                 annotations=[
                     dict(
                         text=f"<b>{total_facilities}</b><br>Établissements",
-                        x=0.5, y=0.5, font_size=16, font_color="#0D5C75", showarrow=False,
+                        x=0.5, y=0.5, font_size=16, font_color="#1E3A52", showarrow=False,
                     ),
                     dict(
                         text="dans OSM",
-                        x=0.5, y=0.56, font_size=10, font_color="#64748B", showarrow=False,
+                        x=0.5, y=0.56, font_size=10, font_color="#7C8B99", showarrow=False,
                     ),
                 ],
             )
@@ -1723,7 +1723,7 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
                         f"<div style='display:flex; align-items:center; gap:.5rem; font-size:.75rem; color:#475569; margin:.25rem 0;'>"
                         f"<span class='tta-details-facility-badge' style='background:{color};'>{facility_icon_svg(kind, size=10)}</span>"
                         f"<span style='flex:1;'>{html.escape(facility_labels[kind])}</span>"
-                        f"<span style='font-weight:700; color:#0F172A;'>{cnt}</span>"
+                        f"<span style='font-weight:700; color:#1B2B3A;'>{cnt}</span>"
                         f"</div>",
                         unsafe_allow_html=True,
                     )
@@ -1824,8 +1824,8 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
         for indicator, commune_val, province_val, region_val in context_rows:
             table_html += (
                 f"<tr>"
-                f"<td style='font-weight:600; color:#0F172A;'>{html.escape(str(indicator))}</td>"
-                f"<td style='font-weight:700; color:#0D5C75;'>{html.escape(str(commune_val))}</td>"
+                f"<td style='font-weight:600; color:#1B2B3A;'>{html.escape(str(indicator))}</td>"
+                f"<td style='font-weight:700; color:#1E3A52;'>{html.escape(str(commune_val))}</td>"
                 f"<td>{html.escape(str(province_val))}</td>"
                 f"<td>{html.escape(str(region_val))}</td>"
                 f"</tr>"

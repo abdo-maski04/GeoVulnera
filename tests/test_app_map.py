@@ -16,9 +16,9 @@ class AppMapTests(unittest.TestCase):
             {"Urbain", "Mixte", "Rural"},
         )
         self.assertEqual(map_utils.MILIEU_COLORS, {
-            "Urbain": "#279B91",
-            "Mixte": "#E6AD55",
-            "Rural": "#648BB8",
+            "Urbain": "#1E3A52",
+            "Mixte": "#43A8A4",
+            "Rural": "#8BE3E0",
         })
 
     def test_facility_colors_cover_real_types(self):
@@ -121,9 +121,9 @@ class AppMapTests(unittest.TestCase):
         ]
         polygon_count = len(commune_layers)
         expected_colors = {
-            "Urbain": "#279B91",
-            "Mixte": "#E6AD55",
-            "Rural": "#648BB8",
+            "Urbain": "#1E3A52",
+            "Mixte": "#43A8A4",
+            "Rural": "#8BE3E0",
         }
         for layer in commune_layers:
             feature = layer.data["features"][0]
@@ -137,7 +137,7 @@ class AppMapTests(unittest.TestCase):
             self.assertEqual(style["fillOpacity"], 0.70)
             self.assertEqual(
                 layer.highlight_function(feature)["color"],
-                "#0B2235",
+                "#1E3A52",
             )
             self.assertTrue(layer.popup_keep_highlighted)
         marker_count = sum(
@@ -276,7 +276,7 @@ class AppMapTests(unittest.TestCase):
         )
         marker = next(iter(layer._children.values()))
         self.assertEqual(marker.__class__.__name__, "Marker")
-        self.assertIn("#1D4ED8", marker.icon.options["html"])
+        self.assertIn("#CE5252", marker.icon.options["html"])
         self.assertIn("<path", marker.icon.options["html"])
         self.assertNotIn("<text", marker.icon.options["html"])
 
