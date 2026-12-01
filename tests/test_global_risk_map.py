@@ -281,7 +281,6 @@ class GlobalRiskMapTests(unittest.TestCase):
     def test_wellnest_design_system_and_reorganized_map_pages(self):
         import tomllib
 
-        from data_loader import get_sanitary_prepared_data
         from pages.health_map import build_health_map_legend_html, render_health_map
         from pages.leaflet_sig_builder import generate_leaflet_sig_html
         from pages.weather_map import render_weather_vulnerability_map
@@ -299,7 +298,7 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertEqual(RISK_COLORS["vert"], "#27966F")
         self.assertEqual(RISK_COLORS["rouge"], "#CE5252")
 
-        # 2. Health Map : aucun conteneur HTML vide, légende dynamique Folium & rendu sans exception
+        # 2. Health Map : aucun conteneur HTML vide, légende dynamique Folium & fixture isolée
         hm_src = (APP / "pages" / "health_map.py").read_text(encoding="utf-8")
         self.assertNotIn("sig-card-container", hm_src)
         legend_html = build_health_map_legend_html(
@@ -309,7 +308,77 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertIn("Hôpitaux publics", legend_html)
         self.assertNotIn("Soins primaires ESSP", legend_html)
 
-        communes, geojson, facilities = get_sanitary_prepared_data()
+        communes = [
+            {
+                "commune_code": "MA-01-511-0100",
+                "name_fr": "Tanger",
+                "province": "Tanger-Assilah",
+                "milieu": "Urbain",
+                "population_2024": 1_200_000,
+                "densite_hab_km2": 3200.0,
+                "centroid_lat": 35.76,
+                "centroid_lon": -5.80,
+                "pub_hospitals": 2,
+                "pub_primary_total": 6,
+                "pub_csu": 6,
+                "pub_csr": 0,
+                "pub_dr": 0,
+                "osm_pharmacies_mapped": 20,
+                "osm_clinics_mapped": 5,
+                "primary_care_per_10k": 1.2,
+                "pharmacy_per_10k": 2.4,
+            }
+        ]
+        geojson = {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "commune_code": "MA-01-511-0100",
+                        "name_fr": "Tanger",
+                        "province": "Tanger-Assilah",
+                        "population_2024": 1_200_000,
+                    },
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[
+                            [-5.85, 35.73],
+                            [-5.75, 35.73],
+                            [-5.75, 35.79],
+                            [-5.85, 35.79],
+                            [-5.85, 35.73],
+                        ]],
+                    },
+                }
+            ],
+        }
+        facilities = [
+            {
+                "commune_code": "MA-01-511-0100",
+                "name": "Hôpital Régional",
+                "commune_name_official": "Tanger",
+                "province": "Tanger-Assilah",
+                "has_gps": True,
+                "validation_status": "OFFICIAL_MINISTRY",
+                "facility_tier": "PUBLIC_CORE",
+                "category_code": "HOSP_RECONCILED",
+                "lat": 35.76,
+                "lon": -5.80,
+            },
+            {
+                "commune_code": "MA-01-511-0100",
+                "name": "Pharmacie Centrale",
+                "commune_name_official": "Tanger",
+                "province": "Tanger-Assilah",
+                "has_gps": True,
+                "validation_status": "VALIDATED",
+                "facility_tier": "PRIVATE_VALID",
+                "category_code": "PHARMACY",
+                "lat": 35.77,
+                "lon": -5.81,
+            },
+        ]
         with patch("pages.health_map.render_map", return_value=None) as mock_hm:
             render_health_map(communes, geojson, facilities)
             self.assertEqual(mock_hm.call_count, 1)
@@ -347,6 +416,19 @@ class GlobalRiskMapTests(unittest.TestCase):
             render_weather_vulnerability_map(dataset=ds_empty)
             all_md = " ".join(str(c.args[0]) for c in mock_md.call_args_list if c.args)
             self.assertIn("—", all_md)
+
+    def test_sanitary_prepared_data_raises_on_missing_profile_file(self):
+        import tempfile
+
+        from data_loader import get_sanitary_prepared_data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_profile = Path(tmp) / "missing_communes_health_profile_TTA.csv"
+            with self.assertRaises(FileNotFoundError):
+                get_sanitary_prepared_data(
+                    profile_path=missing_profile,
+                    _cache_token=("missing-profile-ci", tmp),
+                )
 
 
 if __name__ == "__main__":
