@@ -844,7 +844,7 @@ body:has(.tta-map-screen) [data-testid="stSidebar"][aria-expanded="false"] {{
 }}
 [data-testid="stToolbar"] {{
     display: flex !important;
-    visibility: visible !important;
+    visibility: hidden !important;
     background: transparent !important;
     height: auto !important;
     pointer-events: none !important;
