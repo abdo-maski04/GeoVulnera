@@ -121,7 +121,7 @@ header[data-testid="stHeader"] {{
 
 [data-testid="stToolbar"] {{
     display: flex !important;
-    visibility: visible !important;
+    visibility: hidden !important;
     background: transparent !important;
     height: auto !important;
     pointer-events: none !important;
