@@ -261,7 +261,7 @@ with patch("pages.weather_map.render_map"):
             "Température & Chaleur",
             "Vent & Conditions",
             "Vulnérabilité Combinée TTA",
-            "↺ Réinitialiser",
+            "Réinitialiser",
             "Risque combiné et population",
             "Tableau par province",
             "Tableau par milieu territorial",
@@ -272,7 +272,7 @@ with patch("pages.weather_map.render_map"):
         risk_map_src = (APP / "pages" / "risk_map.py").read_text(encoding="utf-8")
         self.assertNotIn("🌐 Vue SIG Plein Écran (Historique)", risk_map_src)
         self.assertNotIn("territorial_risk_map", risk_map_src)
-        self.assertIn("🌦️ Carte Météo & Vulnérabilité", risk_map_src)
+        self.assertIn("Carte Météo & Vulnérabilité", risk_map_src)
 
     def test_palettes_commune_code_join_24h_delta_and_folium_rendering(self):
         ds = wdl.build_weather_gis_dataset(raw_records=_sample_records(), source_status="CONNECTED")
@@ -312,8 +312,8 @@ with patch("pages.weather_map.render_map"):
         self.assertIn("0.76", rendered)
 
         legend_html = build_dark_legend_html(legend_temp)
-        self.assertIn("#BAE6FD", legend_html)
-        self.assertIn("#9333EA", legend_html)
+        self.assertIn("#FEF3C7", legend_html)
+        self.assertIn("#B91C1C", legend_html)
 
     def test_render_weather_vulnerability_map_smoke_empty_and_with_data(self):
         # Vérifie que la vue se rend sans exception en mode attente et avec données réelles

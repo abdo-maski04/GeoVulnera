@@ -69,9 +69,53 @@ def read_weather_daily():
     return pd.DataFrame(data, columns=columns)
 
 
+def _get_table_columns(cursor, schema: str, table: str) -> set[str]:
+    """Retourne les noms de colonnes réelles d'une table PostgreSQL (vide si curseur mocké)."""
+    try:
+        cursor.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = %s AND table_name = %s
+            """,
+            (schema, table),
+        )
+        rows = cursor.fetchall()
+    except Exception:
+        return set()
+    if not isinstance(rows, list):
+        return set()
+    return {str(r[0]) for r in rows if isinstance(r, (tuple, list)) and len(r) >= 1}
+
+
 # ---------------------------------------------------------------------------
 # Seuils (weather.thresholds)
 # ---------------------------------------------------------------------------
+
+COLONNES_THRESHOLDS_LEGACY = (
+    "commune_code",
+    "month",
+    "rain_p65",
+    "rain_p80",
+    "rain_p90",
+    "heat_p65",
+    "heat_p80",
+    "heat_p90",
+)
+
+COLONNES_THRESHOLDS_EXTENDED_EXTRA = (
+    "rain_3d_p65",
+    "rain_3d_p80",
+    "rain_3d_p90",
+    "ann_heat_p80",
+    "ann_heat_p90",
+    "ann_heat_p95",
+)
+
+COLONNES_THRESHOLDS_EXTENDED = (
+    *COLONNES_THRESHOLDS_LEGACY,
+    *COLONNES_THRESHOLDS_EXTENDED_EXTRA,
+)
 
 replace_thresholds_query = """
 INSERT INTO weather.thresholds
@@ -81,9 +125,19 @@ INSERT INTO weather.thresholds
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
 """
 
+replace_thresholds_extended_query = """
+INSERT INTO weather.thresholds
+    (commune_code, month,
+     rain_p65, rain_p80, rain_p90,
+     heat_p65, heat_p80, heat_p90,
+     rain_3d_p65, rain_3d_p80, rain_3d_p90,
+     ann_heat_p80, ann_heat_p90, ann_heat_p95)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+"""
+
 
 def replace_thresholds(df):
-    """Remplace tout le contenu de la table dans une seule transaction."""
+    """Remplace tout le contenu de `weather.thresholds` dans une seule transaction."""
     # Garde : un DataFrame vide viderait la table sans rien réinsérer
     if df is None or df.empty:
         raise ValueError(
@@ -92,12 +146,17 @@ def replace_thresholds(df):
 
     # NaN pandas -> None (sinon Postgres stocke 'NaN' au lieu de NULL)
     clean = df.astype(object).where(df.notna(), None)
-    rows = list(clean.itertuples(index=False, name=None))
+    has_ext_df = all(col in clean.columns for col in COLONNES_THRESHOLDS_EXTENDED)
 
     with get_connection() as conn:
         with conn.cursor() as cursor:
+            db_cols = _get_table_columns(cursor, "weather", "thresholds")
+            use_ext = has_ext_df and all(col in db_cols for col in COLONNES_THRESHOLDS_EXTENDED_EXTRA)
+            cols = list(COLONNES_THRESHOLDS_EXTENDED if use_ext else COLONNES_THRESHOLDS_LEGACY)
+            query = replace_thresholds_extended_query if use_ext else replace_thresholds_query
+            rows = list(clean[cols].itertuples(index=False, name=None))
             cursor.execute("DELETE FROM weather.thresholds")
-            cursor.executemany(replace_thresholds_query, rows)
+            cursor.executemany(query, rows)
         conn.commit()
     return len(rows)
 
@@ -158,12 +217,34 @@ WHERE f.forecast_issued_on = %s
 ORDER BY f.commune_code, f.target_date;
 """
 
+read_forecast_with_extended_thresholds_query = """
+SELECT f.commune_code, f.forecast_issued_on, f.target_date,
+       f.precip_mm, f.tmax_c,
+       t.rain_p65, t.rain_p80, t.rain_p90,
+       t.heat_p65, t.heat_p80, t.heat_p90,
+       t.rain_3d_p65, t.rain_3d_p80, t.rain_3d_p90,
+       t.ann_heat_p80, t.ann_heat_p90, t.ann_heat_p95
+FROM weather.forecast_daily f
+LEFT JOIN weather.thresholds t
+       ON t.commune_code = f.commune_code
+      AND t.month = EXTRACT(MONTH FROM f.target_date)::smallint
+WHERE f.forecast_issued_on = %s
+ORDER BY f.commune_code, f.target_date;
+"""
+
 
 def read_forecast_with_thresholds(issued_on):
-    """Prévisions d'une date d'émission, jointes aux seuils du mois cible."""
+    """Prévisions d'une date d'émission, jointes aux seuils (mensuels + 3j/annuels si présents)."""
     with get_connection() as conn:
         with conn.cursor() as cursor:
-            cursor.execute(read_forecast_with_thresholds_query, (issued_on,))
+            db_cols = _get_table_columns(cursor, "weather", "thresholds")
+            use_ext = all(col in db_cols for col in COLONNES_THRESHOLDS_EXTENDED_EXTRA)
+            query = (
+                read_forecast_with_extended_thresholds_query
+                if use_ext
+                else read_forecast_with_thresholds_query
+            )
+            cursor.execute(query, (issued_on,))
             columns = [col.name for col in cursor.description]
             data = cursor.fetchall()
     return pd.DataFrame(data, columns=columns)
@@ -178,6 +259,15 @@ COLONNES_RISK = (
     "rain_level", "heat_level", "danger", "dominant",
     "classe_trajet", "score", "niveau", "raison", "data_status",
 )
+
+COLONNES_RISK_METEO_EXTRA = (
+    "precip_24h", "rain_level_24h",
+    "precip_forecast_3d", "rain_level_forecast_3d",
+    "rain_danger_score", "rain_status", "rain_quality", "rain_pattern",
+    "heat_danger_score", "heat_status",
+)
+
+COLONNES_RISK_ETENDUES = (*COLONNES_RISK, *COLONNES_RISK_METEO_EXTRA)
 
 upsert_risk_query = """
 INSERT INTO weather.risk_daily
@@ -202,6 +292,43 @@ WHERE EXCLUDED.data_status = 'DATA_AVAILABLE'
    OR weather.risk_daily.data_status <> 'DATA_AVAILABLE';
 """
 
+upsert_risk_extended_query = """
+INSERT INTO weather.risk_daily
+    (commune_code, forecast_issued_on, target_date, precip_mm, tmax_c,
+     rain_level, heat_level, danger, dominant,
+     classe_trajet, score, niveau, raison, data_status,
+     precip_24h, rain_level_24h,
+     precip_forecast_3d, rain_level_forecast_3d,
+     rain_danger_score, rain_status, rain_quality, rain_pattern,
+     heat_danger_score, heat_status)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (commune_code, forecast_issued_on, target_date) DO UPDATE
+SET precip_mm              = EXCLUDED.precip_mm,
+    tmax_c                 = EXCLUDED.tmax_c,
+    rain_level             = EXCLUDED.rain_level,
+    heat_level             = EXCLUDED.heat_level,
+    danger                 = EXCLUDED.danger,
+    dominant               = EXCLUDED.dominant,
+    classe_trajet          = EXCLUDED.classe_trajet,
+    score                  = EXCLUDED.score,
+    niveau                 = EXCLUDED.niveau,
+    raison                 = EXCLUDED.raison,
+    data_status            = EXCLUDED.data_status,
+    precip_24h             = EXCLUDED.precip_24h,
+    rain_level_24h         = EXCLUDED.rain_level_24h,
+    precip_forecast_3d     = EXCLUDED.precip_forecast_3d,
+    rain_level_forecast_3d = EXCLUDED.rain_level_forecast_3d,
+    rain_danger_score      = EXCLUDED.rain_danger_score,
+    rain_status            = EXCLUDED.rain_status,
+    rain_quality           = EXCLUDED.rain_quality,
+    rain_pattern           = EXCLUDED.rain_pattern,
+    heat_danger_score      = EXCLUDED.heat_danger_score,
+    heat_status            = EXCLUDED.heat_status,
+    computed_at            = now()
+WHERE EXCLUDED.data_status = 'DATA_AVAILABLE'
+   OR weather.risk_daily.data_status <> 'DATA_AVAILABLE';
+"""
+
 
 def _infer_legacy_status(df: pd.DataFrame) -> pd.Series:
     has_danger = df["danger"].notna() if "danger" in df.columns else pd.Series(False, index=df.index)
@@ -222,7 +349,21 @@ def convert_risk_df_to_rows(df):
     return list(clean[list(COLONNES_RISK)].itertuples(index=False, name=None))
 
 
+def convert_risk_df_to_extended_rows(df):
+    """Prépare les tuples 24 colonnes (14 historiques Hakima + 10 météo séparées)."""
+    complet = df.copy()
+    if "data_status" not in complet.columns:
+        complet["data_status"] = _infer_legacy_status(complet)
+    for colonne in COLONNES_RISK_ETENDUES:
+        if colonne not in complet.columns:
+            complet[colonne] = None
+    clean = complet.astype(object).where(complet.notna(), None)
+    return list(clean[list(COLONNES_RISK_ETENDUES)].itertuples(index=False, name=None))
+
+
 def _normalize_risk_row(row: tuple) -> tuple:
+    if len(row) == len(COLONNES_RISK_ETENDUES):
+        return row
     if len(row) == len(COLONNES_RISK):
         return row
     if len(row) == 13:
@@ -232,35 +373,66 @@ def _normalize_risk_row(row: tuple) -> tuple:
         inferred = "DATA_AVAILABLE" if row[7] is not None else "DATA_UNAVAILABLE"
         return (*row, None, None, None, None, inferred)
     raise ValueError(
-        f"Ligne weather.risk_daily invalide : {len(row)} colonnes au lieu de {len(COLONNES_RISK)}"
+        f"Ligne weather.risk_daily invalide : {len(row)} colonnes au lieu de "
+        f"{len(COLONNES_RISK)} ou {len(COLONNES_RISK_ETENDUES)}"
     )
 
 
 def load_risk_rows(rows):
     normalized = [_normalize_risk_row(tuple(row)) for row in rows]
+    has_ext_rows = bool(normalized) and all(
+        len(row) == len(COLONNES_RISK_ETENDUES) for row in normalized
+    )
     with get_connection() as conn:
         with conn.cursor() as cursor:
-            cursor.executemany(upsert_risk_query, normalized)
+            use_ext = False
+            if has_ext_rows:
+                db_cols = _get_table_columns(cursor, "weather", "risk_daily")
+                use_ext = all(col in db_cols for col in COLONNES_RISK_METEO_EXTRA)
+            if use_ext:
+                cursor.executemany(upsert_risk_extended_query, normalized)
+            else:
+                legacy_rows = [row[: len(COLONNES_RISK)] for row in normalized]
+                cursor.executemany(upsert_risk_query, legacy_rows)
         conn.commit()
     return len(normalized)
 
 
-def read_risk_daily(issued_on=None):
-    """Lit les resultats de risque quotidien (derniere date d'emission par defaut)."""
-    target_issued = issued_on or get_latest_forecast_date()
-    if target_issued is None:
-        return pd.DataFrame(columns=[*COLONNES_RISK, "computed_at"])
+read_risk_daily_legacy_query = """
+SELECT commune_code, forecast_issued_on, target_date,
+       precip_mm, tmax_c, rain_level, heat_level, danger, dominant,
+       classe_trajet, score, niveau, raison, data_status, computed_at
+FROM weather.risk_daily
+WHERE forecast_issued_on = %s
+ORDER BY target_date, commune_code;
+"""
 
-    query = """
-        SELECT commune_code, forecast_issued_on, target_date,
-               precip_mm, tmax_c, rain_level, heat_level, danger, dominant,
-               classe_trajet, score, niveau, raison, data_status, computed_at
-        FROM weather.risk_daily
-        WHERE forecast_issued_on = %s
-        ORDER BY target_date, commune_code;
-    """
+read_risk_daily_extended_query = """
+SELECT commune_code, forecast_issued_on, target_date,
+       precip_mm, tmax_c, rain_level, heat_level, danger, dominant,
+       classe_trajet, score, niveau, raison, data_status,
+       precip_24h, rain_level_24h,
+       precip_forecast_3d, rain_level_forecast_3d,
+       rain_danger_score, rain_status, rain_quality, rain_pattern,
+       heat_danger_score, heat_status,
+       computed_at
+FROM weather.risk_daily
+WHERE forecast_issued_on = %s
+ORDER BY target_date, commune_code;
+"""
+
+
+def read_risk_daily(issued_on=None):
+    """Lit les resultats de risque quotidien (colonnes etendues si la table est migree)."""
+    target_issued = issued_on or get_latest_forecast_date()
     with get_connection() as conn:
         with conn.cursor() as cursor:
+            db_cols = _get_table_columns(cursor, "weather", "risk_daily")
+            use_ext = all(col in db_cols for col in COLONNES_RISK_METEO_EXTRA)
+            cols_default = [*(COLONNES_RISK_ETENDUES if use_ext else COLONNES_RISK), "computed_at"]
+            if target_issued is None:
+                return pd.DataFrame(columns=cols_default)
+            query = read_risk_daily_extended_query if use_ext else read_risk_daily_legacy_query
             cursor.execute(query, (target_issued,))
             columns = [col.name for col in cursor.description]
             data = cursor.fetchall()

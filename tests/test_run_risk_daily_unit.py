@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -193,3 +194,250 @@ def test_sql_init_and_migration_preserve_data_and_support_unavailable_status():
     assert "DELETE FROM" not in mig_sql.upper()
     assert "ALTER COLUMN danger DROP NOT NULL" in mig_sql
     assert "ADD COLUMN IF NOT EXISTS data_status" in mig_sql
+
+
+def test_weather_metrics_migration_is_additive_idempotent_and_has_no_7d():
+    init_sql = (ROOT / "sql" / "init.sql").read_text(encoding="utf-8")
+    mig_sql = (ROOT / "sql" / "migrate_weather_metrics.sql").read_text(encoding="utf-8")
+
+    for forbidden in ("precip_7d", "rain_7d", "rain_source_7d", "past_days"):
+        assert forbidden not in init_sql
+        assert forbidden not in mig_sql
+
+    for expected_col in (
+        "rain_3d_p65",
+        "ann_heat_p80",
+        "precip_forecast_3d",
+        "rain_level_forecast_3d",
+        "rain_danger_score",
+        "rain_quality",
+        "heat_danger_score",
+    ):
+        assert expected_col in init_sql
+        assert expected_col in mig_sql
+
+    assert "DROP COLUMN" not in mig_sql.upper()
+    assert "DROP TABLE" not in mig_sql.upper()
+    assert "TRUNCATE" not in mig_sql.upper()
+    assert "DELETE FROM" not in mig_sql.upper()
+
+
+def test_run_risk_daily_computes_3d_forecast_and_extended_columns_without_7d():
+    temps_df = pd.DataFrame(
+        [
+            {"commune_code": "MA-01-051-0101", "temps_min": 5.0},
+            {"commune_code": "MA-01-151-0323", "temps_min": 50.0},
+        ]
+    )
+    forecast_df = _make_forecast_with_thresholds_df(["MA-01-051-0101", "MA-01-151-0323"])
+    forecast_df["rain_3d_p65"] = 12.0
+    forecast_df["rain_3d_p80"] = 20.0
+    forecast_df["rain_3d_p90"] = 30.0
+    forecast_df["ann_heat_p80"] = 28.0
+    forecast_df["ann_heat_p90"] = 31.0
+    forecast_df["ann_heat_p95"] = 33.0
+    # Pluie modérée répétée J=8, J+1=12, J+2=6 => cumul 3j = 26 mm (>= 20 => niveau 2) pour commune 1
+    mask_c1 = forecast_df["commune_code"] == "MA-01-051-0101"
+    forecast_df.loc[mask_c1, "precip_mm"] = [8.0, 12.0, 6.0]
+
+    captured_rows = []
+    with (
+        patch.object(run_risk_daily, "get_latest_forecast_date", return_value=date(2026, 11, 30)),
+        patch.object(run_risk_daily, "read_forecast_with_thresholds", return_value=forecast_df),
+        patch.object(run_risk_daily, "charger_temps", return_value=temps_df),
+        patch.object(run_risk_daily, "load_risk_rows", side_effect=lambda r: captured_rows.extend(r) or len(r)),
+    ):
+        written = run_risk_daily.run()
+
+    assert written == 6
+    assert len(captured_rows[0]) == len(database.COLONNES_RISK_ETENDUES)
+    by_pair = {(row[0], row[2]): dict(zip(database.COLONNES_RISK_ETENDUES, row)) for row in captured_rows}
+
+    j0 = by_pair[("MA-01-051-0101", date(2026, 11, 30))]
+    assert j0["precip_24h"] == pytest.approx(8.0)
+    assert j0["rain_level_24h"] == 1
+    assert j0["precip_forecast_3d"] == pytest.approx(26.0)
+    assert j0["rain_level_forecast_3d"] == 2
+    assert j0["rain_danger_score"] == 2
+    assert j0["rain_quality"] == "COMPLETE"
+    assert j0["heat_danger_score"] == 0
+
+    j1 = by_pair[("MA-01-051-0101", date(2026, 12, 1))]
+    assert j1["precip_forecast_3d"] is None
+    assert j1["rain_level_forecast_3d"] is None
+    assert j1["rain_danger_score"] == 2  # 12 mm >= P80 (24h seul disponible)
+    assert j1["rain_quality"] == "PARTIAL"
+
+
+def _sqlite_upsert_from_pg_query() -> str:
+    """Adapte `database.upsert_risk_extended_query` à SQLite `:memory:` en conservant la clause WHERE exacte."""
+    return (
+        database.upsert_risk_extended_query.replace("weather.risk_daily", "risk_daily")
+        .replace("%s", "?")
+        .replace("now()", "CURRENT_TIMESTAMP")
+    )
+
+
+def _create_sqlite_risk_daily(conn: sqlite3.Connection) -> None:
+    cols_ddl = ", ".join(
+        f"{c} TEXT"
+        if c in ("commune_code", "forecast_issued_on", "target_date", "dominant", "niveau", "raison", "data_status", "rain_status", "rain_quality", "rain_pattern", "heat_status")
+        else (f"{c} REAL" if c in ("precip_mm", "tmax_c", "precip_24h", "precip_forecast_3d") else f"{c} INTEGER")
+        for c in database.COLONNES_RISK_ETENDUES
+    )
+    conn.execute(
+        f"CREATE TABLE risk_daily ({cols_ddl}, computed_at TEXT, "
+        "PRIMARY KEY (commune_code, forecast_issued_on, target_date))"
+    )
+
+
+def test_upsert_risk_extended_preserves_available_row_on_partial_degradation():
+    # 1. Vérifie que load_risk_rows sélectionne upsert_risk_extended_query et la clause WHERE stricte
+    fake_cursor = MagicMock()
+    fake_cursor.fetchall.return_value = [(c,) for c in database.COLONNES_RISK_ETENDUES]
+    fake_conn = MagicMock()
+    fake_conn.__enter__.return_value = fake_conn
+    fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+
+    row_available = (
+        "MA-01-051-0101", "2026-12-03", "2026-12-03", 15.0, 20.0,
+        2, 0, 2, "rain", 3, 6, "rouge", "pluie", DATA_AVAILABLE,
+        15.0, 2, 22.0, 1, 2, DATA_AVAILABLE, "COMPLETE", "pic_intense_24h",
+        0, DATA_AVAILABLE,
+    )
+    with patch.object(database, "get_connection", return_value=fake_conn):
+        count = database.load_risk_rows([row_available])
+
+    assert count == 1
+    sql_used, rows_sent = fake_cursor.executemany.call_args[0]
+    assert sql_used == database.upsert_risk_extended_query
+    assert len(rows_sent[0]) == len(database.COLONNES_RISK_ETENDUES)
+    assert "WHERE EXCLUDED.data_status = 'DATA_AVAILABLE'" in sql_used
+    assert "OR weather.risk_daily.data_status <> 'DATA_AVAILABLE'" in sql_used
+    assert "OR EXCLUDED.rain_status = 'DATA_AVAILABLE'" not in sql_used
+    assert "OR EXCLUDED.heat_status = 'DATA_AVAILABLE'" not in sql_used
+
+    # 2. Exécute la requête SQL réelle en SQLite mémoire : une exécution dégradée
+    #    (pluie indisponible, chaleur disponible) ne doit jamais écraser une ligne DATA_AVAILABLE
+    row_degraded_partial = (
+        "MA-01-051-0101", "2026-12-03", "2026-12-03", None, 21.0,
+        None, 0, None, None, 3, None, None, None, DATA_UNAVAILABLE,
+        None, None, None, None, None, DATA_UNAVAILABLE, "UNAVAILABLE", "donnees_insuffisantes",
+        1, DATA_AVAILABLE,
+    )
+    sql_sqlite = _sqlite_upsert_from_pg_query()
+    with sqlite3.connect(":memory:") as sconn:
+        _create_sqlite_risk_daily(sconn)
+        sconn.execute(sql_sqlite, row_available)
+        sconn.execute(sql_sqlite, row_degraded_partial)
+        stored = dict(
+            zip(
+                database.COLONNES_RISK_ETENDUES,
+                sconn.execute(f"SELECT {', '.join(database.COLONNES_RISK_ETENDUES)} FROM risk_daily").fetchone(),
+            )
+        )
+
+    assert stored["data_status"] == DATA_AVAILABLE
+    assert stored["danger"] == 2
+    assert stored["score"] == 6
+    assert stored["niveau"] == "rouge"
+    assert stored["raison"] == "pluie"
+    assert stored["rain_danger_score"] == 2
+    assert stored["heat_danger_score"] == 0
+
+
+def test_upsert_risk_extended_allows_legitimate_weather_updates():
+    sql_sqlite = _sqlite_upsert_from_pg_query()
+    with sqlite3.connect(":memory:") as sconn:
+        _create_sqlite_risk_daily(sconn)
+
+        # Cas 1 : ligne existante DATA_INSUFFICIENT (été sans seuils pluie) mise à jour
+        #         légitimement par une nouvelle exécution avec chaleur disponible à jour
+        row_summer_init = (
+            "MA-01-051-0101", "2026-07-25", "2026-07-25", 0.0, 35.0,
+            None, 2, None, None, 2, None, None, None, DATA_INSUFFICIENT,
+            0.0, None, None, None, None, DATA_INSUFFICIENT, "UNAVAILABLE", "donnees_insuffisantes",
+            2, DATA_AVAILABLE,
+        )
+        row_summer_updated = (
+            "MA-01-051-0101", "2026-07-25", "2026-07-25", 0.0, 41.0,
+            None, 3, None, None, 2, None, None, None, DATA_INSUFFICIENT,
+            0.0, None, None, None, None, DATA_INSUFFICIENT, "UNAVAILABLE", "donnees_insuffisantes",
+            3, DATA_AVAILABLE,
+        )
+        sconn.execute(sql_sqlite, row_summer_init)
+        sconn.execute(sql_sqlite, row_summer_updated)
+        stored_summer = dict(
+            zip(
+                database.COLONNES_RISK_ETENDUES,
+                sconn.execute(
+                    f"SELECT {', '.join(database.COLONNES_RISK_ETENDUES)} FROM risk_daily "
+                    "WHERE target_date = '2026-07-25'"
+                ).fetchone(),
+            )
+        )
+        assert stored_summer["tmax_c"] == pytest.approx(41.0)
+        assert stored_summer["heat_danger_score"] == 3
+        assert stored_summer["heat_status"] == DATA_AVAILABLE
+
+        # Cas 2 : ligne existante DATA_AVAILABLE mise à jour légitimement par une nouvelle
+        #         prévision complète DATA_AVAILABLE (cumul 3j et danger pluie augmentés)
+        row_avail_1 = (
+            "MA-01-051-0101", "2026-12-03", "2026-12-03", 8.0, 18.0,
+            1, 0, 1, "rain", 2, 2, "jaune", "pluie", DATA_AVAILABLE,
+            8.0, 1, 14.0, 0, 1, DATA_AVAILABLE, "COMPLETE", "pic_intense_24h",
+            0, DATA_AVAILABLE,
+        )
+        row_avail_2 = (
+            "MA-01-051-0101", "2026-12-03", "2026-12-03", 8.0, 18.0,
+            1, 0, 1, "rain", 2, 2, "jaune", "pluie", DATA_AVAILABLE,
+            8.0, 1, 36.0, 3, 3, DATA_AVAILABLE, "COMPLETE", "accumulation_previsionnelle_3j",
+            0, DATA_AVAILABLE,
+        )
+        sconn.execute(sql_sqlite, row_avail_1)
+        sconn.execute(sql_sqlite, row_avail_2)
+        stored_avail = dict(
+            zip(
+                database.COLONNES_RISK_ETENDUES,
+                sconn.execute(
+                    f"SELECT {', '.join(database.COLONNES_RISK_ETENDUES)} FROM risk_daily "
+                    "WHERE target_date = '2026-12-03'"
+                ).fetchone(),
+            )
+        )
+        assert stored_avail["precip_forecast_3d"] == pytest.approx(36.0)
+        assert stored_avail["rain_level_forecast_3d"] == 3
+        assert stored_avail["rain_danger_score"] == 3
+        assert stored_avail["rain_pattern"] == "accumulation_previsionnelle_3j"
+
+
+def test_read_risk_daily_adapts_to_legacy_and_extended_schemas():
+    fake_cursor = MagicMock()
+    fake_conn = MagicMock()
+    fake_conn.__enter__.return_value = fake_conn
+    fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+
+    # Cas 1 : schéma non migré -> requête legacy
+    fake_cursor.fetchall.side_effect = [
+        [(c,) for c in database.COLONNES_RISK],
+        [],
+    ]
+    fake_cursor.description = [type("Col", (), {"name": c})() for c in [*database.COLONNES_RISK, "computed_at"]]
+    with patch.object(database, "get_connection", return_value=fake_conn):
+        df_legacy = database.read_risk_daily(date(2026, 12, 3))
+    assert list(df_legacy.columns) == [*database.COLONNES_RISK, "computed_at"]
+    assert fake_cursor.execute.call_args_list[-1][0][0] == database.read_risk_daily_legacy_query
+
+    # Cas 2 : schéma migré -> requête étendue avec les 10 nouvelles colonnes météo
+    fake_cursor.execute.reset_mock()
+    fake_cursor.fetchall.side_effect = [
+        [(c,) for c in database.COLONNES_RISK_ETENDUES],
+        [],
+    ]
+    fake_cursor.description = [
+        type("Col", (), {"name": c})() for c in [*database.COLONNES_RISK_ETENDUES, "computed_at"]
+    ]
+    with patch.object(database, "get_connection", return_value=fake_conn):
+        df_ext = database.read_risk_daily(date(2026, 12, 3))
+    assert list(df_ext.columns) == [*database.COLONNES_RISK_ETENDUES, "computed_at"]
+    assert fake_cursor.execute.call_args_list[-1][0][0] == database.read_risk_daily_extended_query

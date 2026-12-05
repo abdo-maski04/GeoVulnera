@@ -22,6 +22,12 @@ def main():
         f"Mois sans seuil de chaleur fiable (< {MIN_HEAT_DAYS} jours valides) : "
         f"{thresholds['heat_p90'].isna().sum()} / {len(quality)}"
     )
+    print(
+        f"Lignes sans seuil pluie 3j : {thresholds['rain_3d_p90'].isna().sum()} / {len(thresholds)}"
+    )
+    print(
+        f"Lignes sans seuil chaleur annuel : {thresholds['ann_heat_p90'].isna().sum()} / {len(thresholds)}"
+    )
 
     n = replace_thresholds(thresholds)
     print(f"{n} lignes écrites dans weather.thresholds.")

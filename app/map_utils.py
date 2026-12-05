@@ -101,14 +101,14 @@ def _format_population(value: object) -> str:
 
 BASE_MAP_CONFIGS: dict[str, dict[str, str | int]] = {
     "light": {
-        "name": "Clair Professionnel (CartoDB Positron)",
+        "name": "Clair Professionnel (CARTO Light)",
         "tiles": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
         "max_zoom": 20,
     },
     "voyager": {
-        "name": "CartoDB Voyager (Élégant)",
+        "name": "CARTO Voyager (Terrain & Côtes)",
         "tiles": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
@@ -152,7 +152,7 @@ BASE_MAP_CONFIGS: dict[str, dict[str, str | int]] = {
         "max_zoom": 19,
     },
     "dark": {
-        "name": "Sombre (CartoDB Dark Matter)",
+        "name": "Sombre (CARTO Dark)",
         "tiles": "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
@@ -548,10 +548,13 @@ def build_commune_layer(
 
         folium.GeoJson(
             feature,
+            smooth_factor=0,
             style_function=lambda _feature, color=fill_color, is_sel=is_selected: {
                 "fillColor": color,
                 "color": "#00E5FF" if is_sel else THEME.surface,
-                "weight": 3.8 if is_sel else 1.15,
+                "weight": 3.8 if is_sel else 1.0,
+                "lineJoin": "round",
+                "lineCap": "round",
                 "fillOpacity": 0.85 if is_sel else 0.70,
             },
             highlight_function=lambda _feature: {
@@ -1144,10 +1147,10 @@ def build_legend(
                     <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#27966F; color:#fff; border-radius:50%; font-size:10px; font-weight:700;">+</span> Pharmacies
                 </div>
                 <div style="display: flex; align-items: center; gap: 7px; margin-bottom: 5px;">
-                    <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#E5A13A; color:#fff; border-radius:50%; font-size:9px;">👤</span> Doctors
+                    <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#E5A13A; color:#fff; border-radius:50%; font-size:9px; font-weight:700;">M</span> Doctors
                 </div>
                 <div style="display: flex; align-items: center; gap: 7px; margin-bottom: 5px;">
-                    <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#6C63A8; color:#fff; border-radius:50%; font-size:9px;">🧪</span> Laboratories
+                    <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#6C63A8; color:#fff; border-radius:50%; font-size:9px; font-weight:700;">L</span> Laboratories
                 </div>
                 <div style="display: flex; align-items: center; gap: 7px;">
                     <span style="display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; background:#718096; color:#fff; border-radius:50%; font-size:8px;">⋯</span> Other

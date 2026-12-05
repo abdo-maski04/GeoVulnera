@@ -9,7 +9,7 @@ import pandas as pd
 import psycopg
 
 from src.tta_risk.db.database import (
-    convert_risk_df_to_rows,
+    convert_risk_df_to_extended_rows,
     get_latest_forecast_date,
     load_risk_rows,
     read_forecast_with_thresholds,
@@ -104,7 +104,7 @@ def run(issued_on=None):
     verifier_temps(result)
     result = ajouter_score(result, strict_temps=True)
 
-    rows = convert_risk_df_to_rows(result)
+    rows = convert_risk_df_to_extended_rows(result)
     try:
         n = load_risk_rows(rows)
     except psycopg.Error as exc:
@@ -115,6 +115,9 @@ def run(issued_on=None):
     available_count = int((result["data_status"] == DATA_AVAILABLE).sum())
     insufficient_count = int((result["data_status"] == DATA_INSUFFICIENT).sum())
     unavailable_count = int((result["data_status"] == DATA_UNAVAILABLE).sum())
+    rain_avail_count = int((result["rain_status"] == DATA_AVAILABLE).sum())
+    heat_avail_count = int((result["heat_status"] == DATA_AVAILABLE).sum())
+    fc3d_count = int(result["precip_forecast_3d"].notna().sum())
     total_count = len(result)
 
     if available_count == total_count:
@@ -128,7 +131,9 @@ def run(issued_on=None):
         f"{n} lignes traitées dans weather.risk_daily (prévisions du {issued_on}) "
         f"| statut exécution : {exec_status} "
         f"({available_count} {DATA_AVAILABLE}, {insufficient_count} {DATA_INSUFFICIENT}, "
-        f"{unavailable_count} {DATA_UNAVAILABLE})"
+        f"{unavailable_count} {DATA_UNAVAILABLE}) "
+        f"| météo séparée : rain={rain_avail_count}/{total_count} (3j_fc={fc3d_count}), "
+        f"heat={heat_avail_count}/{total_count}"
     )
     print("data_status :")
     print(result["data_status"].value_counts().to_string())

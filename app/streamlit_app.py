@@ -15,33 +15,13 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from components.header import page_header  # noqa: E402
 from components.sidebar import render_sidebar  # noqa: E402
-from components.states import unavailable_state  # noqa: E402
 from config.settings import APP_TITLE  # noqa: E402
-from pages.analytics import (  # noqa: E402
-    render_alerts,
-    render_commune_details,
-    render_commune_ranking,
-    render_monitoring,
-    render_trends,
-)
-from pages.overview import render_overview  # noqa: E402
-from pages.risk_map import render_interactive_risk_map  # noqa: E402
+from data_loader import get_prepared_data  # noqa: E402
 from wellnest_theme import inject_wellnest_theme  # noqa: E402
-
-try:
-    from data_loader import get_prepared_data  # noqa: E402
-except ImportError:
-    import importlib
-
-    import data_loader
-    importlib.reload(data_loader)
-    from data_loader import get_prepared_data  # noqa: E402
 
 st.set_page_config(
     page_title=APP_TITLE,
-    page_icon="🏥",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -52,6 +32,8 @@ page_root = st.empty()
 with page_root.container():
     if selected_page == "Overview Dashboard":
         try:
+            from pages.overview import render_overview
+
             communes, commune_geojson, facilities = get_prepared_data()
             provinces = sorted({row["province"] for row in communes})
             render_overview(communes, commune_geojson, facilities, provinces)
@@ -59,6 +41,8 @@ with page_root.container():
             st.error(f"Impossible de charger les données Overview: {exc}")
     elif selected_page == "Interactive Risk Map":
         try:
+            from pages.risk_map import render_interactive_risk_map
+
             try:
                 from data_loader import get_sanitary_prepared_data
                 communes, commune_geojson, facilities = get_sanitary_prepared_data()
@@ -81,6 +65,14 @@ with page_root.container():
         "System Monitoring",
     }:
         try:
+            from pages.analytics import (
+                render_alerts,
+                render_commune_details,
+                render_commune_ranking,
+                render_monitoring,
+                render_trends,
+            )
+
             communes, commune_geojson, facilities = get_prepared_data()
             if selected_page == "Commune Ranking":
                 render_commune_ranking(communes, facilities)
@@ -101,6 +93,9 @@ with page_root.container():
         ) as exc:
             st.error(f"Impossible de charger le dashboard {selected_page}: {exc}")
     else:
+        from components.header import page_header
+        from components.states import unavailable_state
+
         descriptions = {
             "Commune Ranking": "Classements démographiques et comparaisons communales.",
             "Commune Details": "Profil détaillé d'une commune.",

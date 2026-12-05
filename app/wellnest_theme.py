@@ -9,17 +9,28 @@ import plotly.graph_objects as go
 import streamlit as st
 
 WELLNEST_PALETTE: dict[str, str] = {
-    "page_bg": "#EAEEF1",
+    "page_bg": "#FAFBFC",
     "surface": "#FFFFFF",
     "navy": "#1E3A52",
+    "navy_deep": "#0B2235",
     "navy_soft": "#2D4F6C",
+    "teal_primary": "#0D5C75",
+    "emerald_accent": "#14B8A6",
     "aqua": "#8BE3E0",
     "aqua_deep": "#43A8A4",
     "light_aqua": "#D9F5F3",
-    "text": "#1B2B3A",
-    "text_muted": "#7C8B99",
-    "border": "#E6EBEF",
-    "input_bg": "#F4F7F9",
+    "text": "#0B2235",
+    "text_muted": "#475569",
+    "border": "#E2E8F0",
+    "input_bg": "#F8FAFC",
+}
+
+HIGH_CONTRAST_RISK_BADGES: dict[str, tuple[str, str, str]] = {
+    "rouge": ("#FEE2E2", "#B91C1C", "#FCA5A5"),
+    "orange": ("#FFEDD5", "#C2410C", "#FDBA74"),
+    "jaune": ("#FEF3C7", "#B45309", "#FCD34D"),
+    "vert": ("#D1FAE5", "#065F46", "#6EE7B7"),
+    "unavailable": ("#F1F5F9", "#475569", "#CBD5E1"),
 }
 
 RISK_COLORS: dict[str, str] = {
@@ -56,7 +67,10 @@ WELLNEST_CSS = f"""
     --wn-bg: {WELLNEST_PALETTE['page_bg']};
     --wn-surface: {WELLNEST_PALETTE['surface']};
     --wn-navy: {WELLNEST_PALETTE['navy']};
+    --wn-navy-deep: {WELLNEST_PALETTE['navy_deep']};
     --wn-navy-soft: {WELLNEST_PALETTE['navy_soft']};
+    --wn-teal: {WELLNEST_PALETTE['teal_primary']};
+    --wn-emerald: {WELLNEST_PALETTE['emerald_accent']};
     --wn-aqua: {WELLNEST_PALETTE['aqua']};
     --wn-aqua-deep: {WELLNEST_PALETTE['aqua_deep']};
     --wn-light-aqua: {WELLNEST_PALETTE['light_aqua']};
@@ -64,8 +78,8 @@ WELLNEST_CSS = f"""
     --wn-muted: {WELLNEST_PALETTE['text_muted']};
     --wn-border: {WELLNEST_PALETTE['border']};
     --wn-input-bg: {WELLNEST_PALETTE['input_bg']};
-    --wn-shadow: 0 4px 16px rgba(30, 58, 82, 0.055);
-    --wn-shadow-sm: 0 2px 8px rgba(30, 58, 82, 0.045);
+    --wn-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    --wn-shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.04);
 
     /* Alias de compatibilité internes */
     --tta-navy: var(--wn-navy);
@@ -121,7 +135,7 @@ header[data-testid="stHeader"] {{
 
 [data-testid="stToolbar"] {{
     display: flex !important;
-    visibility: hidden !important;
+    visibility: visible !important;
     background: transparent !important;
     height: auto !important;
     pointer-events: none !important;
@@ -129,6 +143,8 @@ header[data-testid="stHeader"] {{
 }}
 
 [data-testid="stToolbarActions"],
+[data-testid="stAppDeployButton"],
+[data-testid="stMainMenu"],
 [data-testid="stStatusWidget"],
 [data-testid="stDecoration"],
 #MainMenu {{
@@ -307,6 +323,17 @@ div[data-stale="true"],
     stroke: var(--wn-muted);
 }}
 
+[data-testid="collapsedControl"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapseButton"] {{
+    display: flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    z-index: 999999 !important;
+}}
+
 [data-testid="stExpandSidebarButton"] button,
 [data-testid="stSidebarCollapseButton"] button,
 [data-testid="collapsedControl"] button,
@@ -318,30 +345,36 @@ button[aria-label="Close sidebar"] {{
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border-radius: 10px !important;
-    background: var(--wn-navy) !important;
-    color: #FFFFFF !important;
-    border: 1px solid var(--wn-navy) !important;
-    padding: 6px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
-    box-shadow: var(--wn-shadow-sm) !important;
+    border-radius: 8px !important;
+    background: #FFFFFF !important;
+    color: #0B2235 !important;
+    border: 1px solid #CBD5E1 !important;
+    padding: 0 !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    pointer-events: auto !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06) !important;
 }}
 [data-testid="stExpandSidebarButton"] svg,
-[data-testid="stSidebarCollapseButton"] svg {{
-    color: #FFFFFF !important;
-    fill: #FFFFFF !important;
+[data-testid="stSidebarCollapseButton"] svg,
+[data-testid="collapsedControl"] svg,
+[data-testid="stSidebarCollapsedControl"] svg {{
+    color: #0B2235 !important;
+    stroke: #0B2235 !important;
+    fill: none !important;
 }}
 
 /* ---------------- En-tête global & Page Headers ---------------- */
 .st-key-tta-global-header {{
     box-sizing: border-box;
     width: 100%;
-    margin: 0 0 14px 0 !important;
-    padding: 0.65rem 1.25rem !important;
+    margin: 0 0 10px 0 !important;
+    padding: 0.55rem 1.15rem !important;
     background: var(--wn-surface);
     border: 1px solid var(--wn-border);
-    border-radius: 16px;
+    border-radius: 12px;
     box-shadow: var(--wn-shadow-sm);
 }}
 .st-key-tta-global-header [data-testid="stImage"] {{
@@ -349,22 +382,53 @@ button[aria-label="Close sidebar"] {{
 }}
 .st-key-tta-global-header [data-testid="stImage"] img {{
     width: clamp(8rem, 14vw, 11rem) !important;
-    max-height: 2.4rem;
+    max-height: 2.3rem;
     object-fit: contain;
     object-position: left center;
 }}
-.st-key-tta-global-header [data-testid="stPopover"] > button {{
-    background: var(--wn-navy) !important;
-    color: #FFFFFF !important;
-    border: 1px solid var(--wn-navy) !important;
-    border-radius: 10px !important;
-    font-weight: 700 !important;
-    font-size: 13px !important;
-    min-height: 36px !important;
-    padding: 6px 14px !important;
+.tta-header-breadcrumb {{
+    display: none;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #475569;
+    white-space: nowrap;
 }}
-.st-key-tta-global-header [data-testid="stPopover"] > button p {{
-    color: #FFFFFF !important;
+.tta-header-breadcrumb strong {{
+    color: #0B2235;
+    font-weight: 700;
+}}
+body:has([data-testid="stSidebar"][aria-expanded="true"]) .st-key-tta-global-header .tta-header-brand-logo {{
+    display: none !important;
+}}
+body:has([data-testid="stSidebar"][aria-expanded="true"]) .st-key-tta-global-header .tta-header-breadcrumb {{
+    display: inline-flex !important;
+}}
+.st-key-tta-global-header [data-testid="stPopover"] button {{
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    background-color: #FFFFFF !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%230B2235' stroke-width='2.25' stroke-linecap='round'%3E%3Cline x1='4' y1='6' x2='20' y2='6'/%3E%3Cline x1='4' y1='12' x2='20' y2='12'/%3E%3Cline x1='4' y1='18' x2='20' y2='18'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    background-size: 18px 18px !important;
+    color: transparent !important;
+    font-size: 0 !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}}
+.st-key-tta-global-header [data-testid="stPopover"] button:hover {{
+    background-color: #F8FAFC !important;
+    border-color: #0D5C75 !important;
+}}
+.st-key-tta-global-header [data-testid="stPopover"] button > * {{
+    display: none !important;
 }}
 .tta-global-header-region {{
     color: var(--wn-navy);
@@ -377,6 +441,45 @@ button[aria-label="Close sidebar"] {{
     font-size: clamp(0.78rem, 1vw, 0.88rem);
     font-weight: 600;
     text-align: right;
+}}
+.tta-global-header-pill {{
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+}}
+.tta-global-header-pill-region {{
+    background: var(--wn-light-aqua);
+    color: var(--wn-navy);
+    border: 1px solid rgba(67, 168, 164, 0.32);
+}}
+.tta-global-header-pill-page {{
+    background: var(--wn-teal);
+    color: #FFFFFF;
+}}
+.tta-evolution-summary-card {{
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 2px;
+}}
+.tta-evolution-metric-label {{
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wn-muted);
+    white-space: nowrap;
+    margin-bottom: 2px;
+}}
+.tta-evolution-metric-value {{
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--wn-navy);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
 }}
 
 .tta-header {{
@@ -423,13 +526,13 @@ button[aria-label="Close sidebar"] {{
     margin-top: 5px;
 }}
 
-/* ---------------- Cartes & Conteneurs (16px radius, ombre douce) ---------------- */
+/* ---------------- Cartes & Conteneurs (12px radius, ombre douce) ---------------- */
 .tta-card,
 .wellnest-card,
 [data-testid="stVerticalBlockBorderWrapper"] {{
     background: var(--wn-surface) !important;
     border: 1px solid var(--wn-border) !important;
-    border-radius: 16px !important;
+    border-radius: 12px !important;
     box-shadow: var(--wn-shadow) !important;
 }}
 [data-testid="stVerticalBlockBorderWrapper"] > div {{
@@ -452,7 +555,7 @@ button[aria-label="Close sidebar"] {{
     padding: 12px 14px;
     background: var(--wn-surface);
     border: 1px solid var(--wn-border);
-    border-radius: 16px;
+    border-radius: 12px;
     box-shadow: var(--wn-shadow);
 }}
 .tta-kpi-heading {{
@@ -517,36 +620,46 @@ button[aria-label="Close sidebar"] {{
 }}
 
 /* ---------------- Boutons, Champs, Filtres ---------------- */
+button[kind="secondary"],
+button[kind="secondaryFormSubmit"],
+[data-testid="stBaseButton-secondary"],
+[data-testid="stBaseButton-secondaryFormSubmit"],
+.stButton > button:not([kind="primary"]):not([kind="primaryFormSubmit"]),
+[data-testid="stDownloadButton"] button {{
+    background-color: #FFFFFF !important;
+    color: #0B2235 !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+}}
+button[kind="secondary"]:hover,
+button[kind="secondaryFormSubmit"]:hover,
+[data-testid="stBaseButton-secondary"]:hover,
+[data-testid="stBaseButton-secondaryFormSubmit"]:hover,
+.stButton > button:not([kind="primary"]):not([kind="primaryFormSubmit"]):hover,
+[data-testid="stDownloadButton"] button:hover {{
+    background-color: #F1F5F9 !important;
+    border-color: #94A3B8 !important;
+    color: #0B2235 !important;
+}}
 button[kind="primary"],
-[data-testid="stBaseButton-primary"] {{
-    background: var(--wn-navy) !important;
+button[kind="primaryFormSubmit"],
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"] {{
+    background: var(--wn-teal) !important;
     color: #FFFFFF !important;
-    border: 1px solid var(--wn-navy) !important;
+    border: 1px solid var(--wn-teal) !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
     font-size: 13px !important;
 }}
 button[kind="primary"]:hover,
-[data-testid="stBaseButton-primary"]:hover {{
-    background: var(--wn-navy-soft) !important;
-    border-color: var(--wn-navy-soft) !important;
-}}
-button[kind="secondary"],
-[data-testid="stBaseButton-secondary"],
-.stButton > button,
-[data-testid="stDownloadButton"] button {{
-    background: var(--wn-surface) !important;
-    color: var(--wn-navy) !important;
-    border: 1px solid var(--wn-border) !important;
-    border-radius: 10px !important;
-    font-weight: 600 !important;
-    font-size: 13px !important;
-}}
-.stButton > button:hover,
-[data-testid="stDownloadButton"] button:hover {{
-    background: var(--wn-light-aqua) !important;
-    border-color: var(--wn-aqua) !important;
-    color: var(--wn-navy) !important;
+button[kind="primaryFormSubmit"]:hover,
+[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+    background: #0B4A5F !important;
+    border-color: #0B4A5F !important;
 }}
 
 [data-baseweb="select"] > div,
@@ -681,16 +794,14 @@ textarea:focus {{
 }}
 .tta-source-icon {{
     display: inline-flex;
-    flex: 0 0 20px;
-    width: 20px;
-    height: 20px;
+    flex: 0 0 26px;
+    width: 26px;
+    height: 26px;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
-    background: var(--wn-navy);
-    color: #FFFFFF;
-    font-size: 11px;
-    font-weight: 700;
+    border-radius: 8px;
+    background: #EAF1F7;
+    color: var(--wn-navy);
 }}
 .tta-empty {{
     background: var(--wn-surface);

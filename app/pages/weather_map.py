@@ -20,6 +20,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from branca.element import MacroElement
+from components.icons import lucide_svg, title_with_icon
 from components.states import empty_state
 from components.table_card import table_card
 from jinja2 import Template
@@ -55,9 +56,9 @@ from weather_pdf_report import generate_weather_pdf_report
 from wellnest_theme import WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 WEATHER_VIEWS = [
-    ("rain", "🌧️ Carte Pluie"),
-    ("temperature", "🌡️ Carte Température"),
-    ("combined", "⚠️ Carte Risque Combiné"),
+    ("rain", "Carte Pluie"),
+    ("temperature", "Carte Température"),
+    ("combined", "Carte Risque Combiné"),
 ]
 
 CATEGORY_ORDER = (
@@ -97,6 +98,56 @@ def _fmt_num(value: Any, decimals: int = 1, unit: str = "") -> str:
     return f"{num:.{decimals}f}{suffix}"
 
 
+def _custom_icon_tile(
+    icon_name: str,
+    *,
+    bg_hex: str,
+    fg_hex: str,
+    size: int = 18,
+    tile_size: int = 34,
+    radius: int = 10,
+) -> str:
+    svg = lucide_svg(icon_name, size=size, color=fg_hex)
+    return (
+        f"<div style='width:{tile_size}px;height:{tile_size}px;border-radius:{radius}px;"
+        f"background:{bg_hex};display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        f"{svg}</div>"
+    )
+
+
+def _severity_pill_style(raw_value: Any) -> tuple[str, str]:
+    txt = str(raw_value or "").strip().lower()
+    if "rouge" in txt or "crit" in txt or "p90" in txt or "maximale" in txt:
+        return "#FEF2F2", "#991B1B"
+    if "orange" in txt or "élev" in txt or "elev" in txt or "renforc" in txt or "p80" in txt:
+        return "#FFF7ED", "#9A3412"
+    if "jaune" in txt or "modér" in txt or "moder" in txt or "vigil" in txt or "p65" in txt or "insufficient" in txt:
+        return "#FFFBEB", "#92400E"
+    if "vert" in txt or "faible" in txt or "normal" in txt or "available" in txt:
+        return "#ECFDF5", "#065F46"
+    return "#F1F5F9", "#334155"
+
+
+def _style_weather_dataframe(df: pd.DataFrame):
+    """Applique des badges pastel sémantiques sur les colonnes statut/niveau sans bloquer l'affichage."""
+    if df is None or df.empty:
+        return df
+
+    def _cell_css(val: Any) -> str:
+        bg, fg = _severity_pill_style(val)
+        return f"background-color: {bg}; color: {fg}; font-weight: 700;"
+
+    target_cols = [
+        c
+        for c in ("niveau", "niveau_risque", "niveau_alerte", "data_status")
+        if c in df.columns
+    ]
+    styler = df.style
+    if target_cols:
+        styler = styler.map(_cell_css, subset=target_cols)
+    return styler
+
+
 def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
     """Construit la légende unique intégrée bas-droite de la carte météo."""
     title = html.escape(str(legend_info.get("title") or "Couche Météo"))
@@ -109,12 +160,24 @@ def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
     counts = legend_info.get("counts") or {}
     unavail_count = int(counts.get("unavailable", 0)) + int(counts.get("insufficient", 0))
 
+    if layer_id == "rain_precip":
+        accent_border = "rgba(56,189,248,0.55)"
+        pill_txt = "#E0F2FE"
+    elif layer_id in {"temp_max", "temp_heat", "temp_delta_24h"}:
+        accent_border = "rgba(251,146,60,0.55)"
+        pill_txt = "#FFEDD5"
+    else:
+        accent_border = "rgba(139,227,224,0.38)"
+        pill_txt = "#D9F5F3"
+
     grad = ", ".join(palette)
     if mode == "discrete" and layer_id in {"combined_risk", "operational_alert"}:
         ticks_html = (
             "<span>0 (Vert)</span><span>1–2 (Jaune)</span>"
             "<span>3–4 (Orange)</span><span>6–9 (Rouge)</span>"
         )
+    elif mode == "discrete" and layer_id == "temp_heat":
+        ticks_html = "<span>0 (Doux)</span><span>1 (Chaud)</span><span>2 (Très chaud)</span><span>3 (Canicule)</span>"
     elif mode == "discrete":
         ticks_html = "<span>0 (&lt;P65)</span><span>1 (≥P65)</span><span>2 (≥P80)</span><span>3 (≥P90)</span>"
     elif mode == "continuous" and layer_id is not None:
@@ -128,17 +191,20 @@ def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
         ticks_html = "<span>Aucune couche active</span>"
 
     return (
-        "<div class='tta-wx-dark-legend' style='background:#1E3A52;color:#FFFFFF;"
-        "padding:10px 14px;border-radius:14px;min-width:250px;max-width:310px;"
-        "border:1px solid rgba(139,227,224,0.35);box-shadow:0 8px 22px rgba(30,58,82,0.32);"
+        "<div class='tta-wx-dark-legend' style='background:#0B2235;color:#FFFFFF;"
+        "padding:10px 14px;border-radius:14px;min-width:255px;max-width:320px;"
+        f"border:1px solid {accent_border};box-shadow:0 8px 22px rgba(15,23,42,0.28);"
         f"font-family:{WELLNEST_FONT_STACK};'>"
-        f"<div style='font-size:11px;font-weight:700;letter-spacing:0.2px;margin-bottom:6px;'>{title}</div>"
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;'>"
+        f"<span style='font-size:11px;font-weight:700;letter-spacing:0.2px;'>{title}</span>"
+        "<span style='width:8px;height:8px;border-radius:999px;background:#1E3A52;display:inline-block;'></span>"
+        "</div>"
         f"<div style='height:9px;border-radius:999px;background:linear-gradient(to right,{grad});margin-bottom:5px;'></div>"
-        f"<div style='display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#D9F5F3;margin-bottom:6px;'>{ticks_html}</div>"
+        f"<div style='display:flex;justify-content:space-between;gap:8px;font-size:10px;color:{pill_txt};margin-bottom:6px;'>{ticks_html}</div>"
         "<div style='display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#CBD5E1;"
         "border-top:1px solid rgba(255,255,255,0.16);padding-top:5px;'>"
         f"<span><i style='display:inline-block;width:9px;height:9px;border-radius:2px;background:{UNAVAILABLE_COLOR};"
-        "margin-right:5px;vertical-align:middle;'></i>Indisponible / Insuffisant</span>"
+        "margin-right:5px;vertical-align:middle;'></i>En attente / Insuffisant</span>"
         f"<span>{unavail_count} / 146</span>"
         "</div></div>"
     )
@@ -272,8 +338,8 @@ def _add_weather_map_hud(
                 }}
                 </style>
                 <div class="tta-wx-ctrl-stack">
-                    <button type="button" class="tta-wx-ctrl-btn" title="Changer le fond de carte" onclick="ttaWxCycleBasemap()">🗂️</button>
-                    <button type="button" class="tta-wx-ctrl-btn" title="Réinitialiser l'emprise TTA" onclick="ttaWxResetExtent()">⌖</button>
+                    <button type="button" class="tta-wx-ctrl-btn" title="Changer le fond de carte" onclick="ttaWxCycleBasemap()">{lucide_svg("layers", size=15, color="#1E3A52")}</button>
+                    <button type="button" class="tta-wx-ctrl-btn" title="Réinitialiser l'emprise TTA" onclick="ttaWxResetExtent()">{lucide_svg("compass", size=15, color="#1E3A52")}</button>
                     <button type="button" class="tta-wx-ctrl-btn" title="Zoom avant" onclick="{map_var}.zoomIn()">+</button>
                     <button type="button" class="tta-wx-ctrl-btn" title="Zoom arrière" onclick="{map_var}.zoomOut()">−</button>
                 </div>
@@ -355,7 +421,9 @@ def build_weather_folium_map(
             "fillColor": props.get("_fill_color", UNAVAILABLE_COLOR),
             "fillOpacity": 0.76,
             "color": WELLNEST_PALETTE["navy"] if is_target else border_color,
-            "weight": 2.8 if is_target else 1.2,
+            "weight": 2.8 if is_target else 1.0,
+            "lineJoin": "round",
+            "lineCap": "round",
             "opacity": 0.95,
         }
 
@@ -369,6 +437,7 @@ def build_weather_folium_map(
     folium.GeoJson(
         enriched_geojson,
         name="Communes TTA (146)",
+        smooth_factor=0,
         style_function=style_fn,
         highlight_function=highlight_fn,
         tooltip=folium.GeoJsonTooltip(
@@ -514,7 +583,7 @@ def _forecast_horizon_label(selected_date: str | None, issued_on: str | None) ->
 
 
 def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> None:
-    """KPI météo compacts : affiche « — » en gris sans erreur si données absentes."""
+    """KPI météo thématiques avec bordure d'accent supérieure et badges icône dédiés."""
     avg_rain = kpis.get("avg_precip_mm")
     avg_tmax = kpis.get("avg_tmax_c")
     alerted = kpis.get("alerted_communes")
@@ -523,7 +592,9 @@ def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> 
 
     cards = [
         (
-            "🌧️",
+            "cloud-rain",
+            "#0284C7",
+            "#E0F2FE",
             "Pluie moyenne prévue",
             f"{avg_rain:.1f} mm" if avg_rain is not None else "—",
             avg_rain is not None,
@@ -532,7 +603,9 @@ def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> 
             else "En attente de prévisions Open-Meteo",
         ),
         (
-            "🌡️",
+            "thermometer",
+            "#EA580C",
+            "#FFEDD5",
             "Tmax moyenne prévue",
             f"{avg_tmax:.1f} °C" if avg_tmax is not None else "—",
             avg_tmax is not None,
@@ -541,7 +614,9 @@ def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> 
             else "En attente de prévisions Open-Meteo",
         ),
         (
-            "⚠️",
+            "bell",
+            "#DC2626",
+            "#FEE2E2",
             "Communes alertées (Score ≥ 3)",
             f"{alerted}" if alerted is not None else "—",
             alerted is not None,
@@ -550,7 +625,9 @@ def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> 
             else "Aucun dépassement mesuré",
         ),
         (
-            "🛡️",
+            "shield-alert",
+            "#0D5C75",
+            "#CCFBF1",
             "Couverture & population rouge",
             f"{kpis['available_communes']} / {kpis['total_communes']}" if has_avail else "—",
             has_avail,
@@ -561,14 +638,15 @@ def _render_weather_kpi_strip(kpis: dict[str, Any], quality: dict[str, Any]) -> 
     ]
 
     cols = st.columns(4, gap="medium")
-    for col, (icon, lbl, val, is_valid, sub) in zip(cols, cards, strict=True):
-        val_col = WELLNEST_PALETTE["navy"] if is_valid else WELLNEST_PALETTE["text_muted"]
+    for col, (icon_name, accent_hex, badge_bg, lbl, val, is_valid, sub) in zip(cols, cards, strict=True):
+        val_col = accent_hex if is_valid else "#64748B"
+        tile = _custom_icon_tile(icon_name, bg_hex=badge_bg, fg_hex=accent_hex, size=18, tile_size=34, radius=10)
         with col:
             st.markdown(
                 f"""
-                <div class="tta-kpi">
+                <div class="tta-kpi" style="border-top:3px solid {accent_hex};">
                     <div class="tta-kpi-heading">
-                        <span class="tta-kpi-icon">{icon}</span>
+                        {tile}
                         <div class="tta-kpi-label">{html.escape(lbl)}</div>
                     </div>
                     <div class="tta-kpi-value" style="color:{val_col};">{html.escape(val)}</div>
@@ -649,7 +727,7 @@ def _render_single_open_accordion(
 
         is_open = (open_cat == cat_name) or bool(search_query)
         enabled_in_cat = sum(1 for s in specs_in_cat if availability[s.layer_id]["enabled"])
-        arrow = "▼" if is_open else "▶"
+        arrow = "−" if is_open else "+"
         btn_lbl = f"{arrow} {cat_name} ({enabled_in_cat}/{cat_count})"
 
         if st.button(
@@ -698,6 +776,62 @@ def render_weather_vulnerability_map(
     st.markdown(
         """
         <style>
+        .st-key-wm_top_control_bar [role="radiogroup"] {
+            gap: 8px !important;
+            flex-wrap: wrap;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label {
+            border: 1px solid #E2E8F0 !important;
+            border-radius: 999px !important;
+            padding: 6px 14px !important;
+            margin: 0 !important;
+            background: #F8FAFC !important;
+            font-size: 12.5px !important;
+            font-weight: 600 !important;
+            color: #334155 !important;
+            transition: all 140ms ease;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label > div:first-child,
+        .st-key-wm_top_control_bar [role="radiogroup"] input[type="radio"] {
+            display: none !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(1):hover {
+            background: #F0F9FF !important;
+            border-color: #BAE6FD !important;
+            color: #0284C7 !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(1):has(input:checked) {
+            background: #0284C7 !important;
+            border-color: #0284C7 !important;
+            color: #FFFFFF !important;
+            box-shadow: 0 3px 10px rgba(2, 132, 199, 0.24) !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(2):hover {
+            background: #FFF7ED !important;
+            border-color: #FED7AA !important;
+            color: #EA580C !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(2):has(input:checked) {
+            background: #EA580C !important;
+            border-color: #EA580C !important;
+            color: #FFFFFF !important;
+            box-shadow: 0 3px 10px rgba(234, 88, 12, 0.24) !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(3):hover {
+            background: #FEF2F2 !important;
+            border-color: #FECACA !important;
+            color: #DC2626 !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:nth-child(3):has(input:checked) {
+            background: linear-gradient(135deg, #DC2626 0%, #0D5C75 100%) !important;
+            border-color: #0D5C75 !important;
+            color: #FFFFFF !important;
+            box-shadow: 0 3px 10px rgba(13, 92, 117, 0.26) !important;
+        }
+        .st-key-wm_top_control_bar [role="radiogroup"] label:has(input:checked) :is(span, p, div) {
+            color: #FFFFFF !important;
+            font-weight: 700 !important;
+        }
         .st-key-wm_left_drawer [data-testid="stCheckbox"]:has(input:disabled) {
             opacity: 0.55;
             cursor: not-allowed;
@@ -705,12 +839,38 @@ def render_weather_vulnerability_map(
         .st-key-wm_left_drawer button[kind="secondary"] {
             justify-content: flex-start !important;
             text-align: left !important;
-            background: #F4F7F9 !important;
-            border: 1px solid #E6EBEF !important;
-            color: #1E3A52 !important;
+            background: #F8FAFC !important;
+            border: 1px solid #E2E8F0 !important;
+            color: #0B2235 !important;
             font-size: 12px !important;
             font-weight: 700 !important;
             margin-bottom: 4px !important;
+        }
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] {
+            gap: 6px !important;
+            flex-wrap: wrap;
+        }
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] label {
+            border: 1px solid #E2E8F0 !important;
+            border-radius: 999px !important;
+            padding: 4px 12px !important;
+            margin: 0 !important;
+            background: #F8FAFC !important;
+            font-size: 12px !important;
+            font-weight: 600 !important;
+            color: #334155 !important;
+        }
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] label > div:first-child,
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] input[type="radio"] {
+            display: none !important;
+        }
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] label:has(input:checked) {
+            background: #0D5C75 !important;
+            border-color: #0D5C75 !important;
+            color: #FFFFFF !important;
+        }
+        .st-key-wm_alerts_severity_filter [role="radiogroup"] label:has(input:checked) :is(span, p, div) {
+            color: #FFFFFF !important;
         }
         </style>
         """,
@@ -763,7 +923,8 @@ def render_weather_vulnerability_map(
 
         with col_reset:
             st.button(
-                "↺ Réinitialiser",
+                "Réinitialiser",
+                icon=":material/restart_alt:",
                 key="wm_btn_clear",
                 on_click=_reset_weather_controls,
                 use_container_width=True,
@@ -795,11 +956,7 @@ def render_weather_vulnerability_map(
 
         with col_drawer:
             with st.container(border=True, key="wm_left_drawer"):
-                st.markdown(
-                    "<div style='font-size:13px;font-weight:700;color:#1B2B3A;border-bottom:1px solid #E6EBEF;padding-bottom:7px;margin-bottom:8px;'>"
-                    "Couches Météo</div>",
-                    unsafe_allow_html=True,
-                )
+                st.markdown(title_with_icon("layers", "Couches Météo", tone="blue", size=17, tile_size=30), unsafe_allow_html=True)
                 _render_single_open_accordion(availability)
 
         active_view = st.session_state["wm_view"]
@@ -848,12 +1005,12 @@ def render_weather_vulnerability_map(
                         [0.45, 0.45, 2.2, 1.5], vertical_alignment="center"
                     )
                     with c_prev:
-                        if st.button("◀", key="wm_tl_prev", disabled=(cur_idx == 0), use_container_width=True):
+                        if st.button("Préc.", key="wm_tl_prev", disabled=(cur_idx == 0), use_container_width=True):
                             st.session_state["wm_pending_date"] = dates[max(0, cur_idx - 1)]
                             st.rerun()
                     with c_next:
                         if st.button(
-                            "▶",
+                            "Suiv.",
                             key="wm_tl_next",
                             disabled=(cur_idx >= len(dates) - 1),
                             use_container_width=True,
@@ -881,44 +1038,111 @@ def render_weather_vulnerability_map(
                 st.caption("Horizon temporel : aucune prévision active — couches statiques ABHL consultables.")
 
         with col_right_panels:
-            # Alertes à droite
-            if alerts_df is not None and not alerts_df.empty:
-                show_cols = [
-                    "commune",
-                    "phénomène",
-                    "valeur_prévue",
-                    "niveau_alerte",
-                ]
-                rows = alerts_df[[c for c in show_cols if c in alerts_df.columns]].to_dict("records")
-                table_card(
-                    f"Alertes actives ({len(rows)})",
-                    rows,
-                    height=225,
-                    action_label="Date active",
-                )
-            else:
-                table_card(
-                    "Alertes actives (0)",
-                    [],
-                    height=130,
-                    action_label="RAS",
+            # 1. Card Alertes actives avec badge crimson dédié
+            alert_rows_list = (
+                alerts_df.to_dict("records")
+                if alerts_df is not None and not alerts_df.empty
+                else []
+            )
+            with st.container(border=True, key="wm_right_alerts_card"):
+                if alert_rows_list:
+                    hdr_badge = (
+                        "<span style='background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;"
+                        "border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;'>"
+                        f"{len(alert_rows_list)} active(s)</span>"
+                    )
+                    hdr_tile = _custom_icon_tile("bell", bg_hex="#FEE2E2", fg_hex="#DC2626", size=16, tile_size=30, radius=9)
+                else:
+                    hdr_badge = (
+                        "<span style='background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;"
+                        "border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;'>RAS</span>"
+                    )
+                    hdr_tile = _custom_icon_tile("bell", bg_hex="#FEF2F2", fg_hex="#DC2626", size=16, tile_size=30, radius=9)
+
+                st.markdown(
+                    f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;'>"
+                    f"<div style='display:flex;align-items:center;gap:9px;font-weight:700;font-size:13.5px;color:#0B2235;'>"
+                    f"{hdr_tile}<span>Alertes actives ({len(alert_rows_list)})</span></div>{hdr_badge}</div>",
+                    unsafe_allow_html=True,
                 )
 
-            # Tableau « Risque combiné et population » à droite
-            risk_rows = [
-                {
-                    "Niveau / Statut": r["label"],
-                    "Communes": r["communes"],
-                    "Population 2024": f"{r['population_2024']:,}".replace(",", " "),
+                if alert_rows_list:
+                    rows_html = ""
+                    for item in alert_rows_list[:6]:
+                        sev_bg, sev_fg = _severity_pill_style(item.get("niveau_alerte"))
+                        phenom = str(item.get("phénomène") or "Météo")
+                        ph_bg, ph_fg = (
+                            ("#F0F9FF", "#0284C7")
+                            if "Pluie" in phenom
+                            else ("#FFF7ED", "#EA580C")
+                            if "Chaleur" in phenom
+                            else ("#FEF2F2", "#DC2626")
+                        )
+                        rows_html += (
+                            "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;"
+                            "padding:7px 9px;margin-bottom:6px;border-radius:9px;background:#F8FAFC;border:1px solid #E2E8F0;'>"
+                            "<div style='min-width:0;'>"
+                            f"<div style='font-size:12px;font-weight:700;color:#0B2235;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+                            f"{_safe_text(item.get('commune'))}</div>"
+                            "<div style='display:flex;align-items:center;gap:5px;margin-top:2px;'>"
+                            f"<span style='background:{ph_bg};color:{ph_fg};border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700;'>{_safe_text(phenom)}</span>"
+                            f"<span style='font-size:10.5px;color:#475569;font-weight:600;'>{_safe_text(item.get('valeur_prévue'))}</span>"
+                            "</div></div>"
+                            f"<span style='background:{sev_bg};color:{sev_fg};border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;white-space:nowrap;'>"
+                            f"{_safe_text(item.get('niveau_alerte'))}</span></div>"
+                        )
+                    st.markdown(f"<div style='max-height:220px;overflow-y:auto;'>{rows_html}</div>", unsafe_allow_html=True)
+                else:
+                    st.markdown(
+                        "<div style='background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;"
+                        "padding:12px;font-size:12px;color:#475569;line-height:1.45;'>"
+                        "Aucune alerte météorologique active sur la date affichée (prévisions en attente ou seuils P65/P80/P90 non franchis)."
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+
+            # 2. Card « Risque combiné et population » avec pastilles colorées sémantiques
+            with st.container(border=True, key="wm_right_risk_pop_card"):
+                rp_tile = _custom_icon_tile("users", bg_hex="#CCFBF1", fg_hex="#0D5C75", size=16, tile_size=30, radius=9)
+                avail_cnt = int(kpis.get("available_communes", 0) or 0)
+                st.markdown(
+                    f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;'>"
+                    f"<div style='display:flex;align-items:center;gap:9px;font-weight:700;font-size:13.5px;color:#0B2235;'>"
+                    f"{rp_tile}<span>Risque combiné et population</span></div>"
+                    f"<span style='background:#F0FDFA;color:#0D5C75;border:1px solid #99F6E4;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;'>"
+                    f"{avail_cnt}/146 valides</span></div>",
+                    unsafe_allow_html=True,
+                )
+
+                tier_styles = {
+                    "rouge": ("#FEF2F2", "#FEE2E2", "#991B1B", "#DC2626"),
+                    "orange": ("#FFF7ED", "#FFEDD5", "#9A3412", "#F97316"),
+                    "jaune": ("#FFFBEB", "#FEF3C7", "#92400E", "#F59E0B"),
+                    "vert": ("#ECFDF5", "#D1FAE5", "#065F46", "#10B981"),
                 }
-                for r in (distributions.get("risk_level_summary") or [])
-            ]
-            table_card(
-                "Risque combiné et population",
-                risk_rows,
-                height=245,
-                action_label=f"{kpis.get('available_communes', 0)}/146 valides",
-            )
+                summary_rows = distributions.get("risk_level_summary") or []
+                if summary_rows:
+                    tier_html = ""
+                    for r in summary_rows:
+                        niv = str(r.get("niveau") or "")
+                        row_bg, pill_bg, pill_fg, dot_hex = tier_styles.get(
+                            niv, ("#F8FAFC", "#F1F5F9", "#334155", "#64748B")
+                        )
+                        pop_str = f"{int(r.get('population_2024') or 0):,}".replace(",", " ")
+                        tier_html += (
+                            f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;"
+                            f"padding:6px 10px;margin-bottom:5px;border-radius:9px;background:{row_bg};border:1px solid #E2E8F0;'>"
+                            f"<span style='display:inline-flex;align-items:center;gap:6px;background:{pill_bg};color:{pill_fg};"
+                            f"border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;'>"
+                            f"<i style='width:7px;height:7px;border-radius:999px;background:{dot_hex};display:inline-block;'></i>"
+                            f"{_safe_text(r.get('label'))}</span>"
+                            "<span style='text-align:right;font-size:11px;color:#0B2235;'>"
+                            f"<b>{int(r.get('communes') or 0)}</b> com. · <span style='color:#475569;'>{pop_str} hab.</span>"
+                            "</span></div>"
+                        )
+                    st.markdown(tier_html, unsafe_allow_html=True)
+                else:
+                    st.caption("Résumé indisponible.")
 
     with tab_analytical:
         _render_compact_date_bar(dataset, selected_date)
@@ -934,7 +1158,7 @@ def render_weather_vulnerability_map(
         )
 
     with tab_alerts:
-        _render_alerts_tab(alerts_df, df_date, selected_date)
+        _render_alerts_tab(alerts_df, df_date, selected_date, kpis=kpis, quality=quality)
 
 
 def _render_analytical_mode(
@@ -998,10 +1222,24 @@ def _render_analytical_mode(
 
     # Tableaux déplacés dans Vue analytique : par province, par milieu et points chauds
     st.markdown("### Analyse territoriale : province, milieu et points chauds")
-    c_sp1, c_sp2, c_sp3 = st.columns(3)
-    c_sp1.metric("Zones inondables ABHL", spatial_summary.get("flood_overlap_count", 0))
-    c_sp2.metric("Communes traversées par oueds", spatial_summary.get("hydro_overlap_count", 0))
-    c_sp3.metric("Zones ABHL × alerte pluie", spatial_summary.get("flood_rain_alert_count", 0))
+    spatial_cards = [
+        ("Zones inondables ABHL", spatial_summary.get("flood_overlap_count", 0), "#0284C7", "#E0F2FE", "waves"),
+        ("Communes traversées par oueds", spatial_summary.get("hydro_overlap_count", 0), "#0D5C75", "#CCFBF1", "map-pin"),
+        ("Zones ABHL × alerte pluie", spatial_summary.get("flood_rain_alert_count", 0), "#DC2626", "#FEE2E2", "shield-alert"),
+    ]
+    sp_cols = st.columns(3, gap="medium")
+    for col, (lbl, val, accent_hex, badge_bg, ic_name) in zip(sp_cols, spatial_cards, strict=True):
+        tile = _custom_icon_tile(ic_name if ic_name != "waves" else "cloud-rain", bg_hex=badge_bg, fg_hex=accent_hex, size=17, tile_size=32, radius=9)
+        with col:
+            st.markdown(
+                f"<div style='background:#FFFFFF;border:1px solid #E2E8F0;border-top:3px solid {accent_hex};"
+                "border-radius:12px;padding:12px 14px;box-shadow:0 2px 8px rgba(15,23,42,0.04);'>"
+                f"<div style='display:flex;align-items:center;gap:9px;margin-bottom:6px;'>{tile}"
+                f"<span style='font-size:12px;font-weight:700;color:#334155;'>{html.escape(lbl)}</span></div>"
+                f"<div style='font-size:22px;font-weight:800;color:#0B2235;'>{int(val)}</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
 
     col_prov, col_hot = st.columns(2, gap="medium")
     with col_prov:
@@ -1025,7 +1263,7 @@ def _render_analytical_mode(
         table_card("Tableau par milieu territorial", milieu_df.to_dict("records"), height=180)
 
     # Comparateur multi-communes
-    with st.expander("⚖️ Comparateur multi-communes (2 à 5 communes)", expanded=False):
+    with st.expander("Comparateur multi-communes (2 à 5 communes)", expanded=False):
         commune_opts = [
             f"{row['name_fr']} ({row['province']}) — {row['commune_code']}"
             for _, row in df_date.sort_values("name_fr").iterrows()
@@ -1049,7 +1287,7 @@ def _render_analytical_mode(
             st.caption("Sélectionnez au moins 2 communes (jusqu'à 5).")
 
     # Tableau complet des 146 communes, qualité PostgreSQL et exports CSV/PDF (repliable)
-    with st.expander("📋 Données détaillées des 146 communes, qualité PostgreSQL & exports CSV/PDF", expanded=False):
+    with st.expander("Données détaillées des 146 communes, qualité PostgreSQL & exports CSV/PDF", expanded=False):
         q1, q2, q3, q4 = st.columns(4)
         q1.metric("Statut PostgreSQL", str(quality.get("source_status", "EMPTY")))
         q2.metric("Couverture communes", f"{quality.get('covered_communes', 0)} / {quality.get('total_communes', 146)}")
@@ -1100,7 +1338,8 @@ def _render_analytical_mode(
         dl1, dl2, focus_col, focus_btn = st.columns([1.0, 1.1, 1.5, 0.9], vertical_alignment="bottom")
         with dl1:
             st.download_button(
-                "⬇️ Exporter CSV",
+                "Exporter CSV",
+                icon=":material/download:",
                 data=csv_bytes,
                 file_name=f"geovulnera_meteo_communes_{date_slug}.csv",
                 mime="text/csv",
@@ -1109,7 +1348,8 @@ def _render_analytical_mode(
             )
         with dl2:
             st.download_button(
-                "📄 Rapport PDF",
+                "Rapport PDF",
+                icon=":material/picture_as_pdf:",
                 data=pdf_bytes,
                 file_name=f"geovulnera_rapport_meteo_{date_slug}.pdf",
                 mime="application/pdf",
@@ -1127,7 +1367,8 @@ def _render_analytical_mode(
                 key="wm_tbl_focus_pick",
             )
         with focus_btn:
-            if st.button("📍 Voir carte", key="wm_btn_focus_from_table", disabled=not filtered_opts, use_container_width=True):
+            if st.button("Voir carte",
+                icon=":material/my_location:", key="wm_btn_focus_from_table", disabled=not filtered_opts, use_container_width=True):
                 chosen_code = focus_pick.split("—")[-1].strip()
                 match_opt = next((opt for opt in commune_choices if opt.endswith(chosen_code)), None)
                 if match_opt:
@@ -1154,8 +1395,9 @@ def _render_analytical_mode(
             "data_status",
             "flood_zone_overlap",
         ]
+        display_df = df_filtered[[c for c in display_cols if c in df_filtered.columns]]
         st.dataframe(
-            df_filtered[[c for c in display_cols if c in df_filtered.columns]],
+            _style_weather_dataframe(display_df),
             use_container_width=True,
             hide_index=True,
             height=340,
@@ -1166,33 +1408,152 @@ def _render_alerts_tab(
     alerts_df: pd.DataFrame,
     df_date: pd.DataFrame,
     selected_date: str | None,
+    *,
+    kpis: dict[str, Any] | None = None,
+    quality: dict[str, Any] | None = None,
 ) -> None:
-    """Onglet Alertes : journal filtrable des dépassements de seuils et risques actifs."""
+    """Onglet Alertes : vue 2 niveaux (3 cartes seuils P65/P80/P90 + journal filtrable)."""
     del df_date
-    st.markdown(f"### Alertes météorologiques et territoriales — {selected_date or 'Période en attente'}")
-    if alerts_df is None or alerts_df.empty:
-        st.caption("Aucune alerte justifiée par les données pour la date active.")
-        return
-
-    c_all, c_crit, c_high = st.columns(3)
-    c_all.metric("Total alertes actives", len(alerts_df))
-    crit_n = int((alerts_df["niveau_alerte"].astype(str).str.lower().str.contains("crit")).sum()) if "niveau_alerte" in alerts_df.columns else 0
-    c_crit.metric("Alertes critiques", crit_n)
-    c_high.metric("Autres alertes", max(0, len(alerts_df) - crit_n))
-
-    phenoms = ["Tous"] + sorted(alerts_df["phénomène"].dropna().astype(str).unique().tolist()) if "phénomène" in alerts_df.columns else ["Tous"]
-    picked_ph = st.selectbox("Filtrer par phénomène :", phenoms, key="wm_alerts_tab_filter")
-    shown_alerts = (
-        alerts_df if picked_ph == "Tous" else alerts_df[alerts_df["phénomène"].astype(str) == picked_ph]
+    st.markdown(
+        f"<div style='display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;'>"
+        f"<h3 style='margin:0;color:#0B2235;'>Centre d'Alertes Météorologiques & Territoriales</h3>"
+        f"<span class='wellnest-date-pill'>Date analysée : {html.escape(selected_date or 'En attente de prévision')}</span>"
+        "</div>",
+        unsafe_allow_html=True,
     )
-    table_card(f"Journal des alertes ({len(shown_alerts)})", shown_alerts.to_dict("records"), height=360)
-    st.download_button(
-        "⬇️ Exporter les alertes (CSV)",
-        data=shown_alerts.to_csv(index=False).encode("utf-8-sig"),
-        file_name=f"geovulnera_alertes_meteo_{(selected_date or 'sans_date').replace('-', '')}.csv",
-        mime="text/csv",
-        key="wm_btn_export_alerts_csv",
-    )
+
+    k = kpis or {}
+    q = quality or {}
+    has_avail = int(k.get("available_communes", 0) or 0) > 0
+    threshold_cards = [
+        (
+            "Seuil P65 — Vigilance",
+            k.get("p65_exceedances", 0) if has_avail else 0,
+            "#F59E0B",
+            "#FFFBEB",
+            "#92400E",
+            "Pluie ou Tmax ≥ 65e percentile historique mensuel (Danger niveau 1).",
+        ),
+        (
+            "Seuil P80 — Alerte Renforcée",
+            k.get("p80_exceedances", 0) if has_avail else 0,
+            "#F97316",
+            "#FFF7ED",
+            "#9A3412",
+            "Pluie ou Tmax ≥ 80e percentile historique mensuel (Danger niveau 2).",
+        ),
+        (
+            "Seuil P90 — Alerte Critique",
+            k.get("p90_exceedances", 0) if has_avail else 0,
+            "#DC2626",
+            "#FEF2F2",
+            "#991B1B",
+            "Pluie ou Tmax ≥ 90e percentile historique mensuel (Danger niveau 3).",
+        ),
+    ]
+    thr_cols = st.columns(3, gap="medium")
+    for col, (title_txt, cnt, accent_hex, pill_bg, pill_fg, desc_txt) in zip(thr_cols, threshold_cards, strict=True):
+        tile = _custom_icon_tile("shield-alert", bg_hex=pill_bg, fg_hex=accent_hex, size=17, tile_size=32, radius=9)
+        cnt_lbl = f"{int(cnt)} commune(s)" if has_avail else "0 · En attente"
+        with col:
+            st.markdown(
+                f"<div style='background:#FFFFFF;border:1px solid #E2E8F0;border-top:3px solid {accent_hex};"
+                "border-radius:12px;padding:13px 15px;box-shadow:0 2px 8px rgba(15,23,42,0.04);margin-bottom:12px;'>"
+                f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;'>"
+                f"<div style='display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:#0B2235;'>{tile}"
+                f"<span>{html.escape(title_txt)}</span></div>"
+                f"<span style='background:{pill_bg};color:{pill_fg};border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;'>"
+                f"{html.escape(cnt_lbl)}</span></div>"
+                f"<div style='font-size:11.5px;color:#475569;line-height:1.4;'>{html.escape(desc_txt)}</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+    with st.container(border=True, key="wm_alerts_feed_card"):
+        feed_tile = _custom_icon_tile("bell", bg_hex="#FEE2E2", fg_hex="#DC2626", size=17, tile_size=32, radius=9)
+        total_alerts = len(alerts_df) if alerts_df is not None else 0
+        st.markdown(
+            f"<div style='display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;'>"
+            f"<div style='display:flex;align-items:center;gap:9px;font-weight:700;font-size:14px;color:#0B2235;'>"
+            f"{feed_tile}<span>Journal des alertes actives ({total_alerts})</span></div>"
+            f"<span style='background:#F1F5F9;color:#334155;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;'>"
+            f"Source : {html.escape(str(q.get('source_status') or 'PostgreSQL'))}</span></div>",
+            unsafe_allow_html=True,
+        )
+
+        col_sev, col_ph = st.columns([1.8, 1.0], vertical_alignment="center")
+        with col_sev:
+            with st.container(key="wm_alerts_severity_filter"):
+                sev_pick = st.radio(
+                    "Sévérité",
+                    ["Toutes", "Critique", "Élevé", "Modéré"],
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="wm_alerts_severity_radio",
+                )
+        with col_ph:
+            phenoms = (
+                ["Tous"] + sorted(alerts_df["phénomène"].dropna().astype(str).unique().tolist())
+                if (alerts_df is not None and not alerts_df.empty and "phénomène" in alerts_df.columns)
+                else ["Tous"]
+            )
+            picked_ph = st.selectbox(
+                "Phénomène :",
+                phenoms,
+                label_visibility="collapsed",
+                key="wm_alerts_tab_filter",
+            )
+
+        if alerts_df is None or alerts_df.empty:
+            empty_tile = _custom_icon_tile("shield-alert", bg_hex="#FEF2F2", fg_hex="#DC2626", size=22, tile_size=44, radius=12)
+            st.markdown(
+                "<div style='background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:12px;"
+                "padding:24px 18px;text-align:center;margin-top:6px;'>"
+                f"<div style='margin-bottom:8px;'>{empty_tile}</div>"
+                "<div style='font-size:13.5px;font-weight:700;color:#0B2235;margin-bottom:4px;'>"
+                "Aucune alerte active justifiée pour la période sélectionnée</div>"
+                "<div style='font-size:12px;color:#475569;max-width:520px;margin:0 auto;line-height:1.45;'>"
+                "Les alertes apparaissent automatiquement dès qu'une commune dépasse les seuils historiques P65/P80/P90 "
+                "ou atteint un score global ≥ 3 dans <code>weather.risk_daily</code>."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+            return
+
+        shown_alerts = alerts_df.copy()
+        if picked_ph != "Tous" and "phénomène" in shown_alerts.columns:
+            shown_alerts = shown_alerts[shown_alerts["phénomène"].astype(str) == picked_ph]
+        if sev_pick != "Toutes" and "niveau_alerte" in shown_alerts.columns:
+            sev_txt = shown_alerts["niveau_alerte"].astype(str).str.lower()
+            risk_txt = (
+                shown_alerts["niveau_risque"].astype(str).str.lower()
+                if "niveau_risque" in shown_alerts.columns
+                else pd.Series("", index=shown_alerts.index)
+            )
+            if sev_pick == "Critique":
+                shown_alerts = shown_alerts[sev_txt.str.contains("p90|max|crit") | risk_txt.str.contains("rouge")]
+            elif sev_pick == "Élevé":
+                shown_alerts = shown_alerts[sev_txt.str.contains("p80|renforc|élev|elev") | risk_txt.str.contains("orange")]
+            elif sev_pick == "Modéré":
+                shown_alerts = shown_alerts[sev_txt.str.contains("p65|vigil") | risk_txt.str.contains("jaune")]
+
+        if shown_alerts.empty:
+            st.info("Aucune alerte ne correspond aux filtres de sévérité et phénomène choisis.")
+        else:
+            st.dataframe(
+                _style_weather_dataframe(shown_alerts),
+                use_container_width=True,
+                hide_index=True,
+                height=340,
+            )
+            st.download_button(
+                "Exporter les alertes (CSV)",
+                icon=":material/download:",
+                data=shown_alerts.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"geovulnera_alertes_meteo_{(selected_date or 'sans_date').replace('-', '')}.csv",
+                mime="text/csv",
+                key="wm_btn_export_alerts_csv",
+            )
 
 
 def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) -> None:
