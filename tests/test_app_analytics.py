@@ -116,6 +116,59 @@ class CommuneRankingTests(unittest.TestCase):
             app.selectbox(key="details_commune_selector").value.endswith(selected_code)
         )
 
+    def test_commune_details_joins_osm_and_official_public_facilities(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app = AppTest.from_file(
+            str(ROOT / "app" / "streamlit_app.py"),
+            default_timeout=90,
+        )
+        app.session_state["selected_page"] = "Commune Details"
+        app.session_state["details_commune"] = "Abdelghaya Souahel · Al Hoceima · MA-01-051-0901"
+        app.run(timeout=120)
+
+        self.assertEqual(list(app.exception), [])
+        markdown_text = "\n".join(block.value for block in app.markdown)
+        self.assertIn("Détail communal", markdown_text)
+        self.assertIn("Beni Ahmed", markdown_text)
+        self.assertIn("Ikaouen", markdown_text)
+        self.assertIn("Public Officiel 2025", markdown_text)
+        self.assertIn("0 OSM · 2 Public 2025", markdown_text)
+
+        app.selectbox(key="details_commune_selector").set_value(
+            "Al Hoceima · Al Hoceima · MA-01-051-0101"
+        )
+        app.run(timeout=120)
+        self.assertEqual(list(app.exception), [])
+        alh_markdown = "\n".join(block.value for block in app.markdown)
+        self.assertIn("Public Officiel 2025", alh_markdown)
+        self.assertIn("OSM Géolocalisé", alh_markdown)
+
+    def test_alerts_command_center_renders_real_data_in_french(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app = AppTest.from_file(
+            str(ROOT / "app" / "streamlit_app.py"),
+            default_timeout=90,
+        )
+        app.session_state["selected_page"] = "Alerts & Priority Areas"
+        app.run(timeout=120)
+
+        self.assertEqual(list(app.exception), [])
+        markdown_text = "\n".join(block.value for block in app.markdown)
+        self.assertNotIn("Not available", markdown_text)
+        self.assertIn("Alertes Actives Totales", markdown_text)
+        self.assertIn("Alertes Critiques (Niveau Rouge)", markdown_text)
+        self.assertIn("Alertes Élevées (Niveau Orange)", markdown_text)
+        self.assertIn("Facteur Déclencheur Dominant", markdown_text)
+        self.assertIn("tta-alerts-table", markdown_text)
+        self.assertEqual(len(app.get("plotly_chart")), 2)
+
+        app.button(key="alerts_open_details").click()
+        app.run(timeout=120)
+        self.assertEqual(list(app.exception), [])
+        self.assertEqual(app.session_state["selected_page"], "Commune Details")
+
 
 if __name__ == "__main__":
     unittest.main()

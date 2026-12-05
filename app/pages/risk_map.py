@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
-import importlib
 import json
 import math
 import re
@@ -15,11 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import folium
-import map_utils
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from branca.element import MacroElement
 from components.header import page_header
+from components.icons import icon_tile, title_with_icon
 from data_loader import COMMUNES_GEOJSON
 from folium.plugins import Fullscreen, MarkerCluster
 from global_risk_data import (
@@ -34,22 +34,10 @@ from global_risk_data import (
     explain_commune_risk,
     get_global_risk_dataset,
 )
+from jinja2 import Template
 from map_utils import render_map
 from pyproj import Geod
-from wellnest_theme import WELLNEST_FONT_STACK, WELLNEST_PALETTE
-
-import pages.health_map as health_map_mod
-import pages.hospital_routes_map as hospital_routes_map_mod
-import pages.weather_map as weather_map_mod
-
-importlib.reload(map_utils)
-importlib.reload(health_map_mod)
-importlib.reload(hospital_routes_map_mod)
-importlib.reload(weather_map_mod)
-
-from pages.health_map import render_health_map  # noqa: E402
-from pages.hospital_routes_map import render_hospital_routes_map  # noqa: E402
-from pages.weather_map import render_weather_vulnerability_map  # noqa: E402
+from wellnest_theme import HIGH_CONTRAST_RISK_BADGES, WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 GEOD = Geod(ellps="WGS84")
 
@@ -113,20 +101,26 @@ def commune_areas_km2(
 
 
 def _simplify_geojson(geojson: dict, tolerance: float = 0.0015) -> dict:
-    from shapely.geometry import mapping, shape
+    """Simplification topologique partagée sans créer d'interstices entre communes."""
+    try:
+        from shapely import coverage_simplify
+        from shapely.geometry import mapping, shape
 
-    features = []
-    for feature in geojson.get("features", []):
-        geometry = shape(feature["geometry"]).simplify(
-            tolerance,
-            preserve_topology=True,
-        )
-        features.append({
-            "type": "Feature",
-            "properties": dict(feature["properties"]),
-            "geometry": mapping(geometry),
-        })
-    return {"type": "FeatureCollection", "features": features}
+        geoms = [shape(f["geometry"]) for f in geojson.get("features", [])]
+        if not geoms:
+            return geojson
+        simplified_geoms = coverage_simplify(geoms, tolerance, simplify_boundary=True)
+        features = [
+            {
+                "type": "Feature",
+                "properties": dict(feat["properties"]),
+                "geometry": mapping(geom),
+            }
+            for feat, geom in zip(geojson.get("features", []), simplified_geoms)
+        ]
+        return {"type": "FeatureCollection", "features": features}
+    except Exception:
+        return geojson
 
 
 @st.cache_data(show_spinner=False)
@@ -248,6 +242,8 @@ def render_interactive_risk_map(
     facilities: list[dict],
 ) -> None:
     """Point d'entrée unifié de la section Cartes & Risques (4 vues harmonisées Wellnest)."""
+    page_header("Interactive Risk Map", "Carte des risques globaux", compact=True)
+
     total_pop = sum(c.get("population_2024", 0) or 0 for c in communes)
     total_communes = len(communes)
     official_public = sum(
@@ -265,41 +261,44 @@ def render_interactive_risk_map(
     ) or 722
 
     st.markdown(
-        f"""
+        """
         <style>
-        .st-key-geovulnera_active_map_selector [role="radiogroup"] {{
-            background: {WELLNEST_PALETTE['page_bg']} !important;
-            border: 1px solid {WELLNEST_PALETTE['border']} !important;
-            border-radius: 14px !important;
+        .st-key-geovulnera_active_map_selector [role="radiogroup"] {
+            background: #F1F5F9 !important;
+            border: 1px solid #E2E8F0 !important;
+            border-radius: 12px !important;
             padding: 4px !important;
             gap: 4px !important;
             width: fit-content !important;
-        }}
-        .st-key-geovulnera_active_map_selector [role="radiogroup"] label {{
+        }
+        .st-key-geovulnera_active_map_selector [role="radiogroup"] label {
             background: transparent !important;
             border: none !important;
-            border-radius: 10px !important;
-            padding: 7px 14px !important;
-            color: {WELLNEST_PALETTE['text_muted']} !important;
+            border-radius: 9px !important;
+            padding: 6px 13px !important;
+            color: #475569 !important;
             font-size: 0.82rem !important;
             font-weight: 600 !important;
-        }}
-        .st-key-geovulnera_active_map_selector [role="radiogroup"] label:has(input:checked) {{
-            background: #FFFFFF !important;
-            color: {WELLNEST_PALETTE['navy']} !important;
+        }
+        .st-key-geovulnera_active_map_selector [role="radiogroup"] label:has(input:checked) {
+            background: #0D5C75 !important;
+            color: #FFFFFF !important;
             font-weight: 700 !important;
-            box-shadow: 0 2px 8px rgba(30, 58, 82, 0.08) !important;
-        }}
+            box-shadow: 0 2px 8px rgba(13, 92, 117, 0.22) !important;
+        }
+        .st-key-geovulnera_active_map_selector [role="radiogroup"] label:has(input:checked) :is(span, p, div) {
+            color: #FFFFFF !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
     map_options = [
-        "🛡️ Carte des risques globaux",
-        "🏥 Carte Sanitaire & Démographique",
-        "🛣️ Itinéraires vers les Hôpitaux",
-        "🌦️ Carte Météo & Vulnérabilité",
+        "Carte des risques globaux",
+        "Carte Sanitaire & Démographique",
+        "Itinéraires vers les Hôpitaux",
+        "Carte Météo & Vulnérabilité",
     ]
     st.session_state.setdefault("geovulnera_active_map_selector", map_options[0])
     if st.session_state["geovulnera_active_map_selector"] not in map_options:
@@ -340,14 +339,25 @@ def render_interactive_risk_map(
             unsafe_allow_html=True,
         )
 
-    if map_tabs == "🏥 Carte Sanitaire & Démographique":
+    if map_tabs == "Carte Sanitaire & Démographique":
+        from pages.health_map import render_health_map
+
         render_health_map(communes, commune_geojson, facilities)
-    elif map_tabs == "🛣️ Itinéraires vers les Hôpitaux":
+    elif map_tabs == "Itinéraires vers les Hôpitaux":
+        from pages.hospital_routes_map import render_hospital_routes_map
+
         render_hospital_routes_map(communes, commune_geojson, facilities)
-    elif map_tabs == "🌦️ Carte Météo & Vulnérabilité":
+    elif map_tabs == "Carte Météo & Vulnérabilité":
+        from pages.weather_map import render_weather_vulnerability_map
+
         render_weather_vulnerability_map(communes, commune_geojson, facilities)
     else:
-        render_global_risk_map(communes, commune_geojson, facilities)
+        render_global_risk_map(
+            communes,
+            commune_geojson,
+            facilities,
+            include_header=False,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -355,11 +365,23 @@ def render_interactive_risk_map(
 # ---------------------------------------------------------------------------
 
 GLOBAL_BASEMAP_TILES = {
+    "Carto Voyager": {
+        "tiles": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
+        "subdomains": "abcd",
+        "max_zoom": 19,
+    },
     "Clair Professionnel": {
         "tiles": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
-        "max_zoom": 20,
+        "max_zoom": 19,
+    },
+    "OpenStreetMap": {
+        "tiles": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "attr": "&copy; OpenStreetMap contributors",
+        "subdomains": "abc",
+        "max_zoom": 19,
     },
     "Satellite": {
         "tiles": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
@@ -371,7 +393,7 @@ GLOBAL_BASEMAP_TILES = {
         "tiles": "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
-        "max_zoom": 20,
+        "max_zoom": 19,
     },
     "Topographique": {
         "tiles": "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
@@ -449,7 +471,7 @@ def build_global_risk_folium_map(
     commune_geojson: dict[str, Any],
     facilities: list[dict[str, Any]],
     overlays: dict[str, Any],
-    basemap_name: str = "Clair Professionnel",
+    basemap_name: str = "Carto Voyager",
     selected_province: str = "Toutes les provinces",
     selected_commune_code: str | None = None,
     show_risk_layer: bool = True,
@@ -491,7 +513,7 @@ def build_global_risk_folium_map(
         center, zoom = [35.25, -5.35], 8.5
 
     fmap = folium.Map(location=center, zoom_start=zoom, tiles=None, control_scale=True)
-    tile_cfg = GLOBAL_BASEMAP_TILES.get(basemap_name, GLOBAL_BASEMAP_TILES["Clair Professionnel"])
+    tile_cfg = GLOBAL_BASEMAP_TILES.get(basemap_name, GLOBAL_BASEMAP_TILES["Carto Voyager"])
     folium.TileLayer(
         tiles=str(tile_cfg["tiles"]),
         name=basemap_name,
@@ -500,24 +522,31 @@ def build_global_risk_folium_map(
         max_zoom=int(tile_cfg.get("max_zoom", 19)),
         control=False,
     ).add_to(fmap)
-    Fullscreen(position="topleft", title="Plein Écran", title_cancel="Quitter").add_to(fmap)
+    Fullscreen(
+        position="topright",
+        force_separate_button=True,
+        title="Plein Écran",
+        title_cancel="Quitter",
+    ).add_to(fmap)
 
     # 1. Relief & Hydrographie (toujours indépendant des tables météo/risque)
     if show_relief_hydro_layer and overlays:
+        b64 = overlays.get("terrain_png_b64")
         terrain_png = overlays.get("terrain_png")
         bounds = overlays.get("terrain_bounds")
-        if terrain_png and Path(terrain_png).is_file() and isinstance(bounds, list) and len(bounds) == 4:
+        if not b64 and terrain_png and Path(terrain_png).is_file():
             try:
                 b64 = "data:image/png;base64," + base64.b64encode(Path(terrain_png).read_bytes()).decode("ascii")
-                folium.raster_layers.ImageOverlay(
-                    image=b64,
-                    bounds=[[bounds[1], bounds[0]], [bounds[3], bounds[2]]],
-                    opacity=0.55,
-                    name="Relief (MNT Copernicus)",
-                    interactive=False,
-                ).add_to(fmap)
             except OSError:
-                pass
+                b64 = None
+        if b64 and isinstance(bounds, list) and len(bounds) == 4:
+            folium.raster_layers.ImageOverlay(
+                image=b64,
+                bounds=[[bounds[1], bounds[0]], [bounds[3], bounds[2]]],
+                opacity=0.55,
+                name="Relief (MNT Copernicus)",
+                interactive=False,
+            ).add_to(fmap)
 
         rivers_gj = overlays.get("hydro_rivers")
         if rivers_gj and rivers_gj.get("features"):
@@ -595,12 +624,15 @@ def build_global_risk_folium_map(
             "fillOpacity": 0.90 if is_selected else fill_opacity,
             "color": PALETTE_DATATHON["navy"] if is_selected else "#334155",
             "weight": 3.2 if is_selected else 1.0,
+            "lineJoin": "round",
+            "lineCap": "round",
             "opacity": 0.95,
         }
 
     folium.GeoJson(
         {"type": "FeatureCollection", "features": enriched_features},
         name="146 Communes — Risque global",
+        smooth_factor=0,
         style_function=_commune_style,
         highlight_function=lambda _f: {"weight": 2.4, "color": PALETTE_DATATHON["navy"], "fillOpacity": 0.85},
         tooltip=folium.GeoJsonTooltip(
@@ -680,6 +712,7 @@ def build_global_risk_folium_map(
             name="Autres établissements de santé",
             options={"maxClusterRadius": 35, "disableClusteringAtZoom": 13},
         )
+        other_features: list[dict[str, Any]] = []
         for fac in facilities:
             lat, lon = fac.get("lat"), fac.get("lon")
             if lat is None or lon is None:
@@ -690,10 +723,14 @@ def build_global_risk_folium_map(
             if fac.get("validation_status") in ("OUTSIDE_REGION_TERRITORY", "RECONCILED_PUBLIC_DUPLICATE"):
                 continue
 
+            cat_code = str(fac.get("category_code") or "").upper()
+            ftype = str(fac.get("facility_type") or "").lower()
+            tier = str(fac.get("facility_tier") or "").upper()
             is_pub_hosp = (
-                fac.get("facility_tier") == "PUBLIC_CORE"
+                tier == "PUBLIC_CORE"
                 and fac.get("validation_status") == "OFFICIAL_MINISTRY"
-            ) or fac.get("facility_type") == "hospital"
+                and cat_code in ("HOSP_RECONCILED", "HOSPITAL", "HP", "HR", "")
+            ) or (ftype == "hospital" and tier != "PRIVATE_VALID")
             name = html.escape(str(fac.get("name") or "Établissement de santé"))
             if is_pub_hosp:
                 folium.CircleMarker(
@@ -702,77 +739,297 @@ def build_global_risk_folium_map(
                     color="#FFFFFF",
                     weight=2.0,
                     fill=True,
-                    fill_color=PALETTE_DATATHON["red"],
+                    fill_color="#DC2626",
                     fill_opacity=0.95,
-                    tooltip=f"🏥 <b>{name}</b>",
+                    tooltip=f"<b>{name}</b> (Hôpital)",
                 ).add_to(hosp_group)
             else:
-                folium.CircleMarker(
-                    location=[float(lat), float(lon)],
-                    radius=4.5,
+                if tier == "PUBLIC_CORE" or cat_code in ("CSU", "CSR", "DR", "ESSP"):
+                    marker_col = "#0D5C75"
+                    cat_lbl = "ESSP"
+                elif cat_code == "PHARMACY" or ftype == "pharmacy":
+                    marker_col = "#16A34A"
+                    cat_lbl = "Pharmacie"
+                elif cat_code == "CLINIC" or ftype == "clinic":
+                    marker_col = "#4F46E5"
+                    cat_lbl = "Clinique"
+                else:
+                    marker_col = "#0D5C75"
+                    cat_lbl = "Établissement"
+                other_features.append(
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
+                        "properties": {
+                            "name": f"{fac.get('name') or 'Établissement de santé'} ({cat_lbl})",
+                            "color": marker_col,
+                        },
+                    }
+                )
+        if other_features:
+            folium.GeoJson(
+                {"type": "FeatureCollection", "features": other_features},
+                name="Autres établissements",
+                marker=folium.CircleMarker(
+                    radius=4.8,
                     color="#FFFFFF",
-                    weight=1.2,
+                    weight=1.3,
                     fill=True,
-                    fill_color=PALETTE_DATATHON["turquoise"],
-                    fill_opacity=0.85,
-                    tooltip=name,
-                ).add_to(other_cluster)
+                    fill_opacity=0.88,
+                ),
+                style_function=lambda feat: {
+                    "fillColor": (feat.get("properties") or {}).get("color", "#0D5C75"),
+                    "color": "#FFFFFF",
+                    "weight": 1.3,
+                    "fillOpacity": 0.88,
+                },
+                tooltip=folium.GeoJsonTooltip(fields=["name"], aliases=[""], labels=False, sticky=True),
+            ).add_to(other_cluster)
         hosp_group.add_to(fmap)
         other_cluster.add_to(fmap)
 
+    # 6. Légende flottante intégrée dans le conteneur Leaflet (visible y compris en Plein Écran)
+    valid_t = df_communes["temps_min"].dropna() if "temps_min" in df_communes else pd.Series(dtype=float)
+    over_45_n = int((valid_t > 45.0).sum()) if not valid_t.empty else None
+    has_risk_scores = bool(
+        not df_communes.empty
+        and "data_status" in df_communes
+        and "score" in df_communes
+        and ((df_communes["data_status"] == "DATA_AVAILABLE") & df_communes["score"].notna()).any()
+    )
+    embedded_legend = _build_global_risk_legend_html(
+        show_risk=show_risk_layer,
+        show_access=show_access_layer,
+        show_facilities=show_facilities_layer,
+        show_weather=show_weather_layer,
+        show_relief=show_relief_hydro_layer,
+        over_45_count=over_45_n,
+        has_risk_scores=has_risk_scores,
+        embedded=True,
+    )
+    map_var = fmap.get_name()
+
+    class _GlobalRiskEmbeddedLegend(MacroElement):
+        def __init__(self, html_body: str, target_map_var: str) -> None:
+            super().__init__()
+            safe_json = json.dumps(html_body)
+            self._template = Template(
+                f"""
+                {{% macro html(this, kwargs) %}}
+                <style>
+                .gr-embedded-legend-wrap {{
+                    position: relative;
+                    background: rgba(255, 255, 255, 0.96);
+                    border: 1px solid #CBD5E1;
+                    border-radius: 10px;
+                    padding: 10px 14px;
+                    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+                    max-width: 390px;
+                    margin-bottom: 18px;
+                    margin-left: 4px;
+                    font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+                    font-size: 11px;
+                    color: #0B2235;
+                    pointer-events: auto;
+                }}
+                </style>
+                {{% endmacro %}}
+                {{% macro script(this, kwargs) %}}
+                (function() {{
+                    var mapObj = {target_map_var};
+                    if (!mapObj || typeof L === 'undefined') return;
+                    var LegendCtrl = L.Control.extend({{
+                        options: {{ position: 'bottomleft' }},
+                        onAdd: function() {{
+                            var div = L.DomUtil.create('div', 'gr-embedded-legend-wrap');
+                            div.innerHTML = {safe_json};
+                            L.DomEvent.disableClickPropagation(div);
+                            L.DomEvent.disableScrollPropagation(div);
+                            return div;
+                        }}
+                    }});
+                    mapObj.addControl(new LegendCtrl());
+                }})();
+                {{% endmacro %}}
+                """
+            )
+
+    fmap.add_child(_GlobalRiskEmbeddedLegend(embedded_legend, map_var))
     return fmap
 
 
+def _build_global_risk_legend_html(
+    *,
+    show_risk: bool,
+    show_access: bool,
+    show_facilities: bool,
+    show_weather: bool,
+    show_relief: bool,
+    over_45_count: int | None,
+    has_risk_scores: bool,
+    embedded: bool = False,
+) -> str:
+    sections: list[str] = []
+    if show_risk:
+        risk_items = [
+            ("#10B981", "Faible · Vert (0)"),
+            ("#F59E0B", "Modéré · Jaune (1–2)"),
+            ("#F97316", "Élevé · Orange (3–4)"),
+            ("#DC2626", "Critique · Rouge (6–9)"),
+            ("#94A3B8", "En attente"),
+        ]
+        swatches = "".join(
+            f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
+            f"<i style='display:inline-block;width:10px;height:10px;border-radius:3px;background:{col};flex-shrink:0;'></i>"
+            f"<span>{lbl}</span></span>"
+            for col, lbl in risk_items
+        )
+        sections.append(
+            "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
+            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–9)</span>"
+            f"{swatches}</div>"
+        )
+
+    if show_access or not has_risk_scores:
+        over_lbl = f"> 45 min ({over_45_count})" if over_45_count is not None else "> 45 min (Isolée)"
+        acc_items = [
+            ("#0D9488", "≤ 30 min (Urgence)"),
+            ("#F59E0B", "30–45 min"),
+            ("#EA580C", over_lbl),
+        ]
+        swatches = "".join(
+            f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
+            f"<i style='display:inline-block;width:10px;height:10px;border-radius:3px;background:{col};flex-shrink:0;'></i>"
+            f"<span>{lbl}</span></span>"
+            for col, lbl in acc_items
+        )
+        sections.append(
+            "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
+            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Accessibilité Hospitalière (ORS v2)</span>"
+            f"{swatches}</div>"
+        )
+
+    if show_facilities:
+        fac_items = [
+            ("#DC2626", "Hôpitaux"),
+            ("#0D5C75", "ESSP"),
+            ("#16A34A", "Pharmacies"),
+            ("#4F46E5", "Cliniques"),
+        ]
+        badges = "".join(
+            f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
+            f"<i style='display:inline-block;width:9px;height:9px;border-radius:999px;background:{col};"
+            f"border:1.5px solid #FFFFFF;box-shadow:0 0 0 1px #CBD5E1;flex-shrink:0;'></i>"
+            f"<span>{lbl}</span></span>"
+            for col, lbl in fac_items
+        )
+        sections.append(
+            "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
+            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Établissements</span>"
+            f"{badges}</div>"
+        )
+
+    extras: list[str] = []
+    if show_weather:
+        extras.append(
+            "<span style='display:inline-flex;align-items:center;gap:4px;'>"
+            "<i style='display:inline-block;width:9px;height:9px;border-radius:999px;background:#0284C7;'></i>"
+            "<span>Météo</span></span>"
+        )
+    if show_relief:
+        extras.append(
+            "<span style='display:inline-flex;align-items:center;gap:4px;'>"
+            "<i style='display:inline-block;width:12px;height:3px;background:#0284C7;'></i>"
+            "<span>Hydrographie & ABHL</span></span>"
+        )
+    if extras:
+        sections.append(
+            "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
+            "<span style='font-weight:700;color:#0B2235;'>Couches :</span>"
+            + "".join(extras)
+            + "</div>"
+        )
+
+    if not sections:
+        sections.append(
+            "<div style='color:#475569;'>Limites communales — activez une couche ci-dessus.</div>"
+        )
+
+    if embedded:
+        return "<div style='display:flex;flex-direction:column;gap:6px;font-size:11px;color:#334155;'>" + "".join(sections) + "</div>"
+
+    return (
+        "<div style='background:#FFFFFF;border:1px solid #CBD5E1;border-radius:10px;"
+        "padding:10px 14px;margin-top:8px;box-shadow:0 4px 16px rgba(15,23,42,0.12);"
+        "display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:#334155;'>"
+        + "".join(sections)
+        + "</div>"
+    )
+
+
 def _render_global_risk_kpis(kpis: dict[str, Any]) -> None:
+    has_risk = bool(kpis.get("has_risk_scores"))
+    alerts_label = "Alertes actives" if has_risk else "Alertes accessibilité"
     cards = [
-        ("Communes", f"{kpis['total_communes']}", "Région TTA (HCP 2024)", PALETTE_DATATHON["navy"]),
+        ("users", "blue", "Communes", f"{kpis['total_communes']}", "Région TTA (HCP 2024)", "#0D5C75"),
         (
+            "shield-alert",
+            "aqua" if has_risk else "grey",
             "Risque élevé & critique",
             _fmt_gr_number(kpis["high_critical_count"]) if kpis["high_critical_count"] is not None else "Indisponible",
-            f"Scores 3–9 ({kpis['available_count']}/146 valides)",
-            PALETTE_DATATHON["red"],
+            f"Scores 3–9 ({kpis['available_count']}/146 valides)" if has_risk else "En attente weather.risk_daily",
+            "#DC2626" if has_risk else "#94A3B8",
         ),
         (
+            "users",
+            "blue" if has_risk else "grey",
             "Population exposée",
             _fmt_gr_number(kpis["exposed_population_rouge"], " hab.")
             if kpis["exposed_population_rouge"] is not None
             else "Indisponible",
             f"Élevé+critique : {_fmt_gr_number(kpis['exposed_population_high_critical'], ' hab.')}"
             if kpis["exposed_population_high_critical"] is not None
-            else "Scores rouge indisponibles",
-            PALETTE_DATATHON["amber"],
+            else "En attente weather.risk_daily",
+            "#F59E0B" if has_risk else "#94A3B8",
         ),
         (
-            "Temps moyen d'accès",
+            "clock", "aqua", "Temps moyen d'accès",
             _fmt_gr_number(kpis["avg_access_min"], " min", 1),
             "Vers hôpital réf. (ORS v2)",
-            PALETTE_DATATHON["blue"],
+            "#0D5C75",
         ),
         (
-            "Communes > 45 min",
+            "route", "blue", "Communes > 45 min",
             _fmt_gr_number(kpis["over_45_count"]),
             "Classe trajet 3 (éloignées)",
-            PALETTE_DATATHON["turquoise"],
+            "#0D5C75",
         ),
         (
-            "Alertes actives",
+            "bell", "aqua", alerts_label,
             f"{kpis['alerts_count']}",
             "Justifiées par les données",
-            PALETTE_DATATHON["green"] if kpis["alerts_count"] == 0 else PALETTE_DATATHON["red"],
+            "#14B8A6" if (not has_risk or kpis["alerts_count"] == 0) else "#DC2626",
         ),
     ]
     cols = st.columns(6, gap="small")
-    for col, (lbl, val, sub, accent) in zip(cols, cards, strict=True):
+    for col, (icon_name, tone, lbl, val, sub, accent) in zip(cols, cards, strict=True):
+        tile = icon_tile(icon_name, tone=tone, size=16, tile_size=28, radius=8)
+        val_color = "#0B2235" if val != "Indisponible" else "#64748B"
+        val_size = "20px" if val != "Indisponible" else "15px"
         with col:
             st.markdown(
                 f"""
-                <div style="background:#FFFFFF;border:1px solid #E6EBEF;border-top:3px solid {accent};
-                            border-radius:16px;padding:12px 14px;box-shadow:0 4px 16px rgba(30,58,82,0.05);
-                            font-family:"Plus Jakarta Sans",sans-serif;height:100%;">
-                    <div style="font-size:11px;font-weight:700;color:#7C8B99;text-transform:uppercase;
-                                letter-spacing:0.3px;margin-bottom:4px;">{html.escape(lbl)}</div>
-                    <div style="font-size:20px;font-weight:800;color:#1E3A52;line-height:1.15;">{html.escape(val)}</div>
-                    <div style="font-size:10.5px;color:#7C8B99;margin-top:4px;white-space:nowrap;
+                <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-top:3px solid {accent};
+                            border-radius:12px;padding:10px 12px;box-shadow:0 2px 10px rgba(15,23,42,0.04);
+                            font-family:'Plus Jakarta Sans',sans-serif;height:94px;box-sizing:border-box;
+                            display:flex;flex-direction:column;justify-content:space-between;">
+                    <div style="display:flex;align-items:center;gap:7px;">
+                        {tile}
+                        <div style="font-size:10.5px;font-weight:700;color:#475569;text-transform:uppercase;
+                                    letter-spacing:0.25px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(lbl)}</div>
+                    </div>
+                    <div style="font-size:{val_size};font-weight:800;color:{val_color};line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(val)}</div>
+                    <div style="font-size:12px;color:#475569;font-weight:500;white-space:nowrap;
                                 overflow:hidden;text-overflow:ellipsis;">{html.escape(sub)}</div>
                 </div>
                 """,
@@ -786,9 +1043,11 @@ def render_global_risk_map(
     facilities: list[dict[str, Any]] | None = None,
     *,
     dataset: dict[str, Any] | None = None,
+    include_header: bool = True,
 ) -> None:
     """Rend la page complète « Carte des risques globaux »."""
-    page_header("Interactive Risk Map", "Carte des risques globaux", compact=True)
+    if include_header:
+        page_header("Interactive Risk Map", "Carte des risques globaux", compact=True)
 
     st.markdown(
         """
@@ -838,43 +1097,43 @@ def render_global_risk_map(
     kpis = compute_global_kpis(df_communes, alerts_df, pg_status)
     analytics = compute_global_analytics(df_communes)
 
-    # 1. En-tête : titre, période, dernière actualisation, statut et bouton Actualiser
+    # 1. Barre supérieure ultra-compacte : statut PostgreSQL, horizon, date et Actualiser
     status_badge_map = {
-        "CONNECTED": ("Données opérationnelles", PALETTE_DATATHON["green"]),
-        "RISK_EMPTY_FORECAST_ONLY": ("risk_daily vide (prévisions seules)", PALETTE_DATATHON["amber"]),
-        "EMPTY": ("Tables météo/risque vides", PALETTE_DATATHON["amber"]),
-        "DB_UNAVAILABLE": ("PostgreSQL indisponible", PALETTE_DATATHON["red"]),
+        "CONNECTED": ("PostgreSQL : Connecté · Données opérationnelles", "#D1FAE5", "#065F46", "#6EE7B7"),
+        "RISK_EMPTY_FORECAST_ONLY": ("PostgreSQL : risk_daily vide · Mode Accessibilité & Territoire", "#FEF3C7", "#B45309", "#FCD34D"),
+        "EMPTY": ("PostgreSQL : Tables vides · Mode Accessibilité & Territoire", "#FEF3C7", "#B45309", "#FCD34D"),
+        "DB_UNAVAILABLE": ("PostgreSQL : Hors ligne · Mode Accessibilité & Territoire", "#F1F5F9", "#475569", "#CBD5E1"),
     }
-    status_lbl, status_bg = status_badge_map.get(pg_status, ("Indisponible", PALETTE_DATATHON["red"]))
-    period_txt = (
-        f"Prévision {selected_date} (émise le {dataset.get('forecast_issued_on') or '—'})"
-        if selected_date
-        else "Aucune prévision active en base"
+    status_lbl, status_bg, status_fg, status_border = status_badge_map.get(
+        pg_status,
+        ("PostgreSQL : Hors ligne · Mode Accessibilité & Territoire", "#F1F5F9", "#475569", "#CBD5E1"),
     )
+    period_txt = f"Prévision {selected_date}" if selected_date else "Aucune prévision active en base"
     if dataset.get("archive_period"):
         period_txt += f" · Archive : {dataset['archive_period']}"
-    updated_txt = dataset.get("last_updated") or "Non disponible"
+    updated_txt = dataset.get("last_updated") or "Mode local ORS v2"
 
-    col_hdr, col_date, col_refresh = st.columns([2.5, 1.0, 0.55], vertical_alignment="center")
+    col_hdr, col_date, col_refresh = st.columns([2.75, 0.85, 0.55], vertical_alignment="center")
     with col_hdr:
         st.markdown(
             f"""
-            <div class="gr-header-card">
-                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-                    <div>
-                        <div style="font-size:1.25rem;font-weight:800;letter-spacing:-0.01em;">
-                            🛡️ Carte des risques globaux — Région Tanger-Tétouan-Al Hoceïma
-                        </div>
-                        <div style="font-size:0.82rem;color:#7C8B99;margin-top:3px;">
-                            <b>Période :</b> {html.escape(period_txt)} &nbsp;|&nbsp;
-                            <b>Actualisation :</b> {html.escape(str(updated_txt))}
-                        </div>
+            <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #0D5C75;
+                        border-radius:12px;padding:7px 14px;margin:0 0 6px;
+                        box-shadow:0 2px 10px rgba(15,23,42,0.04);display:flex;
+                        align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                    {icon_tile('shield-alert', tone='blue', size=16, tile_size=28, radius=8)}
+                    <div style="font-size:0.92rem;font-weight:750;color:#0B2235;line-height:1.2;">
+                        Carte des risques globaux — TTA
+                        <span style="font-size:0.75rem;font-weight:500;color:#475569;margin-left:8px;">
+                            {html.escape(period_txt)} · Actualisation : {html.escape(str(updated_txt))}
+                        </span>
                     </div>
-                    <span style="background:{status_bg};color:#FFFFFF;padding:4px 11px;border-radius:999px;
-                                 font-size:0.76rem;font-weight:700;">
-                        {html.escape(status_lbl)}
-                    </span>
                 </div>
+                <span style="background:{status_bg};color:{status_fg};border:1px solid {status_border};
+                             padding:3px 10px;border-radius:999px;font-size:0.72rem;font-weight:700;white-space:nowrap;">
+                    {html.escape(status_lbl)}
+                </span>
             </div>
             """,
             unsafe_allow_html=True,
@@ -886,52 +1145,57 @@ def render_global_risk_map(
                 options=dates,
                 index=dates.index(selected_date) if selected_date in dates else 0,
                 key="gr_date_picker",
+                label_visibility="collapsed",
             )
             if picked_date != selected_date:
                 st.session_state["gr_selected_date"] = picked_date
                 st.rerun()
         else:
-            st.caption(f"Date cible : {selected_date or 'Aucune date'}")
+            st.markdown(
+                f"<div style='font-size:12px;color:#475569;font-weight:600;text-align:right;'>Date : {html.escape(str(selected_date or 'Aucune'))}</div>",
+                unsafe_allow_html=True,
+            )
     with col_refresh:
-        if st.button("🔄 Actualiser", key="gr_btn_refresh", use_container_width=True, type="primary"):
-            st.cache_data.clear()
+        if st.button("Actualiser", icon=":material/refresh:", key="gr_btn_refresh", use_container_width=True, type="primary"):
+            get_global_risk_dataset.clear()
             st.rerun()
 
-    if pg_status in {"EMPTY", "RISK_EMPTY_FORECAST_ONLY", "DB_UNAVAILABLE"}:
-        msg = (
-            "PostgreSQL n'est pas joignable : les couches géographiques (146 communes, accessibilité hospitalière v2, "
-            "établissements, relief et hydrographie) restent affichées. Aucun score de risque n'est simulé."
-            if pg_status == "DB_UNAVAILABLE"
-            else "La table `weather.risk_daily` est actuellement vide : les communes s'affichent en gris neutre "
-            "(#94A3B8) sans score artificiel, tandis que les couches géographiques et l'accessibilité v2 restent actives."
-        )
-        st.info(msg)
-
-    # 2. KPI compacts
+    # 2. KPI compacts (6 cartes équilibrées)
     _render_global_risk_kpis(kpis)
-    st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
 
-    # 3. Grande carte centrale + Fiche commune + Centre d'alertes
-    col_map_area, col_side_area = st.columns([2.05, 1.05], gap="medium")
+    # 3. Grande carte centrale (+ Mode Plein Écran) + Fiche commune + Centre d'alertes
+    st.session_state.setdefault("gr_map_fullscreen", False)
+    is_fullscreen = bool(st.session_state.get("gr_map_fullscreen", False))
 
     provinces = ["Toutes les provinces"] + sorted(
         {str(p) for p in df_communes["province"].dropna().tolist()}
     )
 
+    if is_fullscreen:
+        col_map_area = st.container()
+        col_side_area = None
+    else:
+        col_map_area, col_side_area = st.columns([2.05, 1.25], gap="medium")
+
     with col_map_area:
-        # Contrôles compacts de couches et filtres
-        c_prov, c_base = st.columns(2, gap="small")
+        c_prov, c_base, c_fs = st.columns([1.25, 1.25, 0.95], gap="small", vertical_alignment="bottom")
         selected_prov = c_prov.selectbox("Province", provinces, key="gr_filter_province")
         selected_basemap = c_base.selectbox(
             "Fond de carte",
             list(GLOBAL_BASEMAP_TILES.keys()),
             key="gr_basemap_select",
         )
+        fs_label = "Quitter Plein Écran" if is_fullscreen else "Mode Plein Écran"
+        fs_icon = ":material/close_fullscreen:" if is_fullscreen else ":material/open_in_full:"
+        if c_fs.button(fs_label, icon=fs_icon, key="gr_btn_fullscreen", use_container_width=True):
+            st.session_state["gr_map_fullscreen"] = not is_fullscreen
+            st.rerun()
 
         l1, l2, l3, l4, l5 = st.columns(5)
         show_risk = l1.checkbox("Risque global", value=True, key="gr_chk_risk")
         show_weather = l2.checkbox("Météo", value=(pg_status in {"CONNECTED", "RISK_EMPTY_FORECAST_ONLY"}), key="gr_chk_weather")
-        show_access = l3.checkbox("Accessibilité", value=False, key="gr_chk_access")
+        show_access = l3.checkbox("Accessibilité", value=(not kpis["has_risk_scores"]), key="gr_chk_access")
         show_facilities = l4.checkbox("Établissements", value=True, key="gr_chk_facilities")
         show_relief = l5.checkbox("Relief & Hydro", value=False, key="gr_chk_relief")
 
@@ -952,7 +1216,7 @@ def render_global_risk_map(
         )
         map_event = render_map(
             fmap,
-            height=535,
+            height=700 if is_fullscreen else 640,
             key="global_risk_folium_map",
             returned_objects=["last_active_drawing", "last_clicked"],
         )
@@ -961,210 +1225,343 @@ def render_global_risk_map(
             st.session_state["gr_selected_commune_code"] = clicked_code
             st.rerun()
 
-        # Légende claire conforme à la palette
-        st.markdown(
-            f"""
-            <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:#FFFFFF;
-                        border:1px solid #E6EBEF;border-radius:8px;padding:8px 12px;margin-top:6px;
-                        font-size:11.5px;color:#1E3A52;">
-                <b>Score global (Danger × Trajet) :</b>
-                <span><i style="display:inline-block;width:11px;height:11px;border-radius:2px;background:{RISK_LEVEL_COLORS['vert']};margin-right:4px;"></i>Vert (0)</span>
-                <span><i style="display:inline-block;width:11px;height:11px;border-radius:2px;background:{RISK_LEVEL_COLORS['jaune']};margin-right:4px;"></i>Jaune (1–2)</span>
-                <span><i style="display:inline-block;width:11px;height:11px;border-radius:2px;background:{RISK_LEVEL_COLORS['orange']};margin-right:4px;"></i>Orange (3–4)</span>
-                <span><i style="display:inline-block;width:11px;height:11px;border-radius:2px;background:{RISK_LEVEL_COLORS['rouge']};margin-right:4px;"></i>Rouge (6–9)</span>
-                <span><i style="display:inline-block;width:11px;height:11px;border-radius:2px;background:{PALETTE_DATATHON['muted']};margin-right:4px;"></i>Indisponible / Insuffisant</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    scoped_df = (
+        df_communes
+        if selected_prov == "Toutes les provinces"
+        else df_communes[df_communes["province"] == selected_prov]
+    )
 
-    with col_side_area:
-        # 4. Fiche commune (au clic sur la carte ou sélecteur synchronisé)
-        scoped_df = (
-            df_communes
-            if selected_prov == "Toutes les provinces"
-            else df_communes[df_communes["province"] == selected_prov]
-        )
-        commune_options = [
-            f"{r['name_fr']} ({r['province']}) — {r['commune_code']}"
-            for _, r in scoped_df.sort_values("name_fr").iterrows()
-        ]
-        default_idx = 0
-        if selected_code:
-            match_i = next(
-                (i for i, opt in enumerate(commune_options) if opt.endswith(str(selected_code))),
-                None,
-            )
-            if match_i is not None:
-                default_idx = match_i
-
-        picked_opt = st.selectbox(
-            "Fiche commune (ou cliquer sur la carte)",
-            options=commune_options or ["Aucune commune"],
-            index=default_idx,
-            key="gr_commune_selector",
-        )
-        picked_code = picked_opt.split("—")[-1].strip() if "—" in picked_opt else None
-        if picked_code and picked_code != selected_code:
-            st.session_state["gr_selected_commune_code"] = picked_code
-
-        active_code = picked_code or selected_code
-        row_sel = (
-            df_communes[df_communes["commune_code"] == active_code].iloc[0].to_dict()
-            if active_code and not df_communes[df_communes["commune_code"] == active_code].empty
-            else None
-        )
-
-        with st.container(border=True):
-            st.markdown("#### 📍 Fiche commune")
-            if row_sel is None:
-                st.caption("Cliquez une commune sur la carte pour afficher sa fiche détaillée.")
-            else:
-                st_val = row_sel["data_status"]
-                lvl_val = row_sel.get("niveau")
-                sc_val = row_sel.get("score")
-                badge_col = (
-                    RISK_LEVEL_COLORS.get(lvl_val, PALETTE_DATATHON["muted"])
-                    if st_val == "DATA_AVAILABLE"
-                    else PALETTE_DATATHON["muted"]
-                )
-                badge_txt = (
-                    f"{int(sc_val)}/9 · {str(lvl_val).upper()}"
-                    if st_val == "DATA_AVAILABLE" and pd.notna(sc_val) and lvl_val
-                    else st_val
-                )
-                rain_txt = (
-                    f"Niv. {int(row_sel['rain_level'])}/3 ({_fmt_gr_number(row_sel.get('precip_mm'), ' mm', 1)})"
-                    if pd.notna(row_sel.get("rain_level"))
-                    else _fmt_gr_number(row_sel.get("precip_mm"), " mm", 1)
-                )
-                heat_txt = (
-                    f"Niv. {int(row_sel['heat_level'])}/3 ({_fmt_gr_number(row_sel.get('tmax_c'), ' °C', 1)})"
-                    if pd.notna(row_sel.get("heat_level"))
-                    else _fmt_gr_number(row_sel.get("tmax_c"), " °C", 1)
-                )
-                temps_txt = (
-                    f"{float(row_sel['temps_min']):.1f} min (Classe {row_sel.get('classe_trajet') or '—'})"
-                    if pd.notna(row_sel.get("temps_min"))
-                    else "Indisponible"
-                )
-
-                st.markdown(
-                    f"""
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                        <div>
-                            <div style="font-size:15px;font-weight:800;color:#1E3A52;">{html.escape(str(row_sel['name_fr']))}</div>
-                            <div style="font-size:11px;color:#7C8B99;">{html.escape(str(row_sel['commune_code']))} · {html.escape(str(row_sel['province']))}</div>
-                        </div>
-                        <span style="background:{badge_col};color:#FFFFFF;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;">
-                            {html.escape(str(badge_txt))}
-                        </span>
-                    </div>
-                    <div style="font-size:12px;line-height:1.55;color:#1E293B;">
-                        <b>Population 2024 :</b> {html.escape(_fmt_gr_number(row_sel.get('population_2024'), ' hab.'))}<br/>
-                        <b>Danger pluie / chaleur :</b> {html.escape(rain_txt)} · {html.escape(heat_txt)}<br/>
-                        <b>Temps d'accès :</b> {html.escape(temps_txt)}<br/>
-                        <b>Hôpital de référence :</b> {html.escape(str(row_sel.get('hospital_name') or 'Indisponible'))}
-                    </div>
-                    <div style="background:#FFFFFF;border-left:3px solid {badge_col};border-radius:6px;
-                                padding:8px 10px;margin-top:8px;font-size:11.5px;color:#334155;">
-                        {html.escape(explain_commune_risk(row_sel, pg_status))}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
-        # 5. Centre d'alertes dynamiques justifiées
-        with st.container(border=True):
-            st.markdown(f"#### 🚨 Centre d'alertes ({len(alerts_df)})")
-            cat_opts = [
-                "Toutes",
-                "Risque critique",
-                "Risque élevé",
-                "Pluie",
-                "Chaleur",
-                "Accessibilité > 45 min",
+    if col_side_area is not None:
+        with col_side_area:
+            # 4. Fiche commune (au clic sur la carte ou sélecteur synchronisé)
+            commune_options = [
+                f"{r['name_fr']} ({r['province']}) — {r['commune_code']}"
+                for _, r in scoped_df.sort_values("name_fr").iterrows()
             ]
-            picked_cat = st.selectbox("Filtrer les alertes", cat_opts, key="gr_alert_category")
-            filtered_alerts = (
-                alerts_df
-                if (alerts_df.empty or picked_cat == "Toutes")
-                else alerts_df[alerts_df["catégorie"] == picked_cat]
-            )
-            if pg_status != "CONNECTED":
-                st.caption(
-                    "Alertes météo/risque non générées sans scores validés en base ; "
-                    "seules les alertes vérifiées dans les données disponibles apparaissent."
+            default_idx = 0
+            if selected_code:
+                match_i = next(
+                    (i for i, opt in enumerate(commune_options) if opt.endswith(str(selected_code))),
+                    None,
                 )
-            if filtered_alerts.empty:
-                st.caption("Aucune alerte active pour cette sélection.")
-            else:
-                st.dataframe(
-                    filtered_alerts[["commune", "catégorie", "indicateur", "détail"]],
-                    use_container_width=True,
-                    hide_index=True,
-                    height=225,
-                )
+                if match_i is not None:
+                    default_idx = match_i
 
-    # 6. Section Analyses compacte par onglets (zéro défilement excessif)
+            picked_opt = st.selectbox(
+                "Fiche commune (ou cliquer sur la carte)",
+                options=commune_options or ["Aucune commune"],
+                index=default_idx,
+                key="gr_commune_selector",
+            )
+            picked_code = picked_opt.split("—")[-1].strip() if "—" in picked_opt else None
+            if picked_code and picked_code != selected_code:
+                st.session_state["gr_selected_commune_code"] = picked_code
+
+            active_code = picked_code or selected_code
+            row_sel = (
+                df_communes[df_communes["commune_code"] == active_code].iloc[0].to_dict()
+                if active_code and not df_communes[df_communes["commune_code"] == active_code].empty
+                else None
+            )
+
+            with st.container(border=True):
+                st.markdown(title_with_icon("map-pin", "Fiche commune", tone="aqua", size=17, tile_size=30), unsafe_allow_html=True)
+                if row_sel is None:
+                    st.caption("Cliquez une commune sur la carte pour afficher sa fiche détaillée.")
+                else:
+                    st_val = str(row_sel.get("data_status") or "DATA_UNAVAILABLE")
+                    lvl_val = str(row_sel.get("niveau") or "").lower()
+                    sc_val = row_sel.get("score")
+                    if st_val == "DATA_AVAILABLE" and pd.notna(sc_val) and lvl_val in HIGH_CONTRAST_RISK_BADGES:
+                        badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES[lvl_val]
+                        badge_txt = f"{int(sc_val)}/9 · {lvl_val.upper()}"
+                    else:
+                        badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES["unavailable"]
+                        badge_txt = st_val
+
+                    r_lvl = row_sel.get("rain_level")
+                    h_lvl = row_sel.get("heat_level")
+                    r_bg, r_fg, r_bd = (
+                        HIGH_CONTRAST_RISK_BADGES["rouge"] if (pd.notna(r_lvl) and int(r_lvl) >= 3)
+                        else HIGH_CONTRAST_RISK_BADGES["orange"] if (pd.notna(r_lvl) and int(r_lvl) == 2)
+                        else HIGH_CONTRAST_RISK_BADGES["jaune"] if (pd.notna(r_lvl) and int(r_lvl) == 1)
+                        else HIGH_CONTRAST_RISK_BADGES["vert"] if pd.notna(r_lvl)
+                        else HIGH_CONTRAST_RISK_BADGES["unavailable"]
+                    )
+                    h_bg, h_fg, h_bd = (
+                        HIGH_CONTRAST_RISK_BADGES["rouge"] if (pd.notna(h_lvl) and int(h_lvl) >= 3)
+                        else HIGH_CONTRAST_RISK_BADGES["orange"] if (pd.notna(h_lvl) and int(h_lvl) == 2)
+                        else HIGH_CONTRAST_RISK_BADGES["jaune"] if (pd.notna(h_lvl) and int(h_lvl) == 1)
+                        else HIGH_CONTRAST_RISK_BADGES["vert"] if pd.notna(h_lvl)
+                        else HIGH_CONTRAST_RISK_BADGES["unavailable"]
+                    )
+                    rain_pill = (
+                        f"Pluie {int(r_lvl)}/3 ({_fmt_gr_number(row_sel.get('precip_mm'), ' mm', 1)})"
+                        if pd.notna(r_lvl)
+                        else _fmt_gr_number(row_sel.get("precip_mm"), " mm", 1)
+                    )
+                    heat_pill = (
+                        f"Chaleur {int(h_lvl)}/3 ({_fmt_gr_number(row_sel.get('tmax_c'), ' °C', 1)})"
+                        if pd.notna(h_lvl)
+                        else _fmt_gr_number(row_sel.get("tmax_c"), " °C", 1)
+                    )
+                    temps_val = (
+                        f"{float(row_sel['temps_min']):.1f} min"
+                        if pd.notna(row_sel.get("temps_min"))
+                        else "Indisponible"
+                    )
+                    cls_val = row_sel.get("classe_trajet")
+                    cls_badge = (
+                        f"<span style='background:#CCFBF1;color:#0D5C75;border:1px solid #99F6E4;"
+                        f"padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;margin-left:5px;'>Cl. {int(cls_val)}</span>"
+                        if pd.notna(cls_val)
+                        else ""
+                    )
+                    callout_bg = "#FEF2F2" if lvl_val == "rouge" else "#FFF7ED" if lvl_val == "orange" else "#FFFBEB" if lvl_val == "jaune" else "#ECFDF5" if lvl_val == "vert" else "#F8FAFC"
+
+                    st.markdown(
+                        f"""
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:4px 0 10px;">
+                            <div>
+                                <div style="font-size:18px;font-weight:800;color:#0B2235;line-height:1.15;">{html.escape(str(row_sel['name_fr']))}</div>
+                                <span style="display:inline-block;margin-top:4px;background:#F1F5F9;color:#334155;
+                                             border:1px solid #CBD5E1;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;">
+                                    {html.escape(str(row_sel['province']))} · {html.escape(str(row_sel['commune_code']))}
+                                </span>
+                            </div>
+                            <span style="background:{badge_bg};color:{badge_fg};border:1px solid {badge_bd};
+                                         padding:4px 10px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap;">
+                                {html.escape(str(badge_txt))}
+                            </span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+                                <div style="font-size:10.5px;font-weight:700;color:#475569;text-transform:uppercase;">Population (2024)</div>
+                                <div style="font-size:14px;font-weight:800;color:#0B2235;margin-top:2px;">{html.escape(_fmt_gr_number(row_sel.get('population_2024'), ' hab.'))}</div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+                                <div style="font-size:10.5px;font-weight:700;color:#475569;text-transform:uppercase;">Temps d'accès hôpital</div>
+                                <div style="font-size:14px;font-weight:800;color:#0D5C75;margin-top:2px;">{html.escape(temps_val)}{cls_badge}</div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+                                <div style="font-size:10.5px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Danger Pluie / Chaleur</div>
+                                <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                                    <span style="background:{r_bg};color:{r_fg};border:1px solid {r_bd};border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:700;">{html.escape(rain_pill)}</span>
+                                    <span style="background:{h_bg};color:{h_fg};border:1px solid {h_bd};border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:700;">{html.escape(heat_pill)}</span>
+                                </div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+                                <div style="font-size:10.5px;font-weight:700;color:#475569;text-transform:uppercase;">Hôpital de référence</div>
+                                <div style="font-size:12px;font-weight:700;color:#1E293B;margin-top:2px;line-height:1.3;">{html.escape(str(row_sel.get('hospital_name') or 'Indisponible'))}</div>
+                            </div>
+                        </div>
+                        <div style="background:{callout_bg};border:1px solid {badge_bd};border-left:4px solid {badge_fg};
+                                    border-radius:8px;padding:9px 11px;font-size:12px;color:#0B2235;line-height:1.45;">
+                            <strong>Analyse / Facteur dominant :</strong> {html.escape(explain_commune_risk(row_sel, pg_status))}
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+            # 5. Centre d'alertes dynamiques justifiées (table HTML/CSS sans troncature)
+            with st.container(border=True):
+                st.markdown(title_with_icon("bell", f"Centre d'alertes ({len(alerts_df)})", tone="blue", size=17, tile_size=30), unsafe_allow_html=True)
+                cat_opts = (
+                    ["Toutes", "Accessibilité > 45 min", "Météo", "Risque critique", "Risque élevé", "Pluie", "Chaleur"]
+                    if kpis["has_risk_scores"]
+                    else ["Toutes", "Accessibilité > 45 min", "Météo"]
+                )
+                picked_cat = st.selectbox("Filtrer les alertes", cat_opts, key="gr_alert_category")
+                if alerts_df.empty or picked_cat == "Toutes":
+                    filtered_alerts = alerts_df
+                elif picked_cat == "Météo":
+                    filtered_alerts = alerts_df[
+                        alerts_df["catégorie"].isin(["Pluie", "Chaleur", "Risque critique", "Risque élevé"])
+                    ]
+                else:
+                    filtered_alerts = alerts_df[alerts_df["catégorie"] == picked_cat]
+
+                if pg_status != "CONNECTED":
+                    st.caption(
+                        "Alertes météo non générées sans scores validés en base ; "
+                        "seules les alertes structurelles ORS v2 apparaissent."
+                    )
+                if filtered_alerts.empty:
+                    st.caption("Aucune alerte active pour cette sélection.")
+                else:
+                    alert_rows_html = []
+                    for idx_a, (_, ar) in enumerate(filtered_alerts.iterrows()):
+                        row_bg = "#FFFFFF" if idx_a % 2 == 0 else "#F8FAFC"
+                        cat_v = str(ar.get("catégorie") or "")
+                        if "crit" in cat_v.lower() or "rouge" in cat_v.lower():
+                            c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["rouge"]
+                        elif "élev" in cat_v.lower() or "elev" in cat_v.lower() or "45" in cat_v or "chaleur" in cat_v.lower():
+                            c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["orange"]
+                        elif "pluie" in cat_v.lower():
+                            c_bg, c_fg, c_bd = ("#E0F2FE", "#0284C7", "#BAE6FD")
+                        else:
+                            c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["jaune"]
+
+                        ind_v = str(ar.get("indicateur") or "")
+                        det_v = str(ar.get("détail") or "")
+                        alert_rows_html.append(
+                            f"<tr style='background:{row_bg};border-bottom:1px solid #E2E8F0;'>"
+                            f"<td style='padding:7px 8px;font-weight:700;color:#0B2235;'>{html.escape(str(ar.get('commune') or ''))}</td>"
+                            f"<td style='padding:7px 8px;'><span style='background:{c_bg};color:{c_fg};border:1px solid {c_bd};"
+                            f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(cat_v)}</span></td>"
+                            f"<td style='padding:7px 8px;'><span style='background:#F1F5F9;color:#0D5C75;border:1px solid #CBD5E1;"
+                            f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(ind_v)}</span></td>"
+                            f"<td style='padding:7px 8px;color:#334155;font-size:11.5px;line-height:1.35;'>{html.escape(det_v)}</td>"
+                            "</tr>"
+                        )
+                    st.markdown(
+                        "<div style='width:100%;max-height:310px;overflow:auto;border:1px solid #E2E8F0;border-radius:10px;'>"
+                        "<table style='width:100%;border-collapse:collapse;font-size:12px;text-align:left;'>"
+                        "<thead><tr style='background:#0D5C75;color:#FFFFFF;position:sticky;top:0;z-index:1;'>"
+                        "<th style='padding:8px 8px;font-weight:700;'>Commune</th>"
+                        "<th style='padding:8px 8px;font-weight:700;'>Catégorie</th>"
+                        "<th style='padding:8px 8px;font-weight:700;'>Indicateur</th>"
+                        "<th style='padding:8px 8px;font-weight:700;'>Facteur principal</th>"
+                        "</tr></thead>"
+                        f"<tbody>{''.join(alert_rows_html)}</tbody></table></div>",
+                        unsafe_allow_html=True,
+                    )
+
+    # 6. Section Analyses compacte par onglets
     tab_dist, tab_top, tab_table = st.tabs(
         [
-            "📊 Répartition des risques & Population",
-            "🏆 Top 10 exposées & Facteurs dominants",
-            "📋 Données 146 communes & PostgreSQL",
+            "Répartition des risques & Accessibilité",
+            "Top 10 exposées & Facteurs dominants",
+            "Données 146 communes & PostgreSQL",
         ]
     )
 
     with tab_dist:
-        dist_rows = analytics.get("risk_distribution") or []
-        if not dist_rows:
-            st.info("Aucune distribution disponible.")
+        if kpis["has_risk_scores"]:
+            dist_rows = analytics.get("risk_distribution") or []
+            if not dist_rows:
+                st.info("Aucune distribution disponible.")
+            else:
+                c_ch1, c_ch2 = st.columns(2, gap="medium")
+                labels = [r["label"] for r in dist_rows]
+                colors = [r["color"] for r in dist_rows]
+                with c_ch1:
+                    fig_cnt = go.Figure(
+                        go.Bar(
+                            x=labels,
+                            y=[r["communes"] for r in dist_rows],
+                            marker_color=colors,
+                            text=[r["communes"] for r in dist_rows],
+                            textposition="outside",
+                        )
+                    )
+                    fig_cnt.update_layout(
+                        title="Répartition des 146 communes par niveau de risque",
+                        height=265,
+                        margin={"l": 32, "r": 16, "t": 40, "b": 38},
+                        paper_bgcolor="#FFFFFF",
+                        plot_bgcolor="#FFFFFF",
+                        font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
+                    )
+                    fig_cnt.update_xaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                    fig_cnt.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                    st.plotly_chart(fig_cnt, use_container_width=True)
+                with c_ch2:
+                    fig_pop = go.Figure(
+                        go.Bar(
+                            x=labels,
+                            y=[r["population_2024"] for r in dist_rows],
+                            marker_color=colors,
+                            text=[f"{r['population_2024']:,}".replace(",", " ") for r in dist_rows],
+                            textposition="outside",
+                        )
+                    )
+                    fig_pop.update_layout(
+                        title="Population concernée (RGPH 2024) par niveau",
+                        height=265,
+                        margin={"l": 32, "r": 16, "t": 40, "b": 38},
+                        paper_bgcolor="#FFFFFF",
+                        plot_bgcolor="#FFFFFF",
+                        font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
+                    )
+                    fig_pop.update_xaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                    fig_pop.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                    st.plotly_chart(fig_pop, use_container_width=True)
         else:
-            c_ch1, c_ch2 = st.columns(2, gap="medium")
-            labels = [r["label"] for r in dist_rows]
-            colors = [r["color"] for r in dist_rows]
-            with c_ch1:
-                fig_cnt = go.Figure(
+            valid_t = df_communes["temps_min"].dropna()
+            cnt_u30 = int((valid_t <= 30.0).sum())
+            cnt_30_45 = int(((valid_t > 30.0) & (valid_t <= 45.0)).sum())
+            cnt_o45 = int((valid_t > 45.0).sum())
+            pop_u30 = int(df_communes.loc[df_communes["temps_min"] <= 30.0, "population_2024"].dropna().sum())
+            pop_30_45 = int(df_communes.loc[(df_communes["temps_min"] > 30.0) & (df_communes["temps_min"] <= 45.0), "population_2024"].dropna().sum())
+            pop_o45 = int(df_communes.loc[df_communes["temps_min"] > 45.0, "population_2024"].dropna().sum())
+
+            c_acc, c_cov = st.columns([1.35, 1.0], gap="medium")
+            with c_acc:
+                acc_labels = ["<= 30 min (Urgence)", "30–45 min", "> 45 min (Isolée)"]
+                acc_counts = [cnt_u30, cnt_30_45, cnt_o45]
+                acc_pops = [pop_u30, pop_30_45, pop_o45]
+                acc_cols = ["#0D9488", "#F59E0B", "#EA580C"]
+                fig_acc = go.Figure(
                     go.Bar(
-                        x=labels,
-                        y=[r["communes"] for r in dist_rows],
-                        marker_color=colors,
-                        text=[r["communes"] for r in dist_rows],
+                        y=acc_labels,
+                        x=acc_counts,
+                        orientation="h",
+                        marker_color=acc_cols,
+                        text=[f"{c} communes ({_fmt_gr_number(p, ' hab.')})" for c, p in zip(acc_counts, acc_pops)],
                         textposition="outside",
+                        cliponaxis=False,
                     )
                 )
-                fig_cnt.update_layout(
-                    title="Répartition des 146 communes par niveau de risque",
+                fig_acc.update_layout(
+                    title="Accessibilité Routière par Classe (ORS v2 — 146 communes)",
                     height=265,
-                    margin={"l": 32, "r": 16, "t": 40, "b": 38},
+                    margin={"l": 12, "r": 140, "t": 40, "b": 28},
                     paper_bgcolor="#FFFFFF",
                     plot_bgcolor="#FFFFFF",
                     font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
                 )
-                fig_cnt.update_xaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
-                fig_cnt.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
-                st.plotly_chart(fig_cnt, use_container_width=True)
-            with c_ch2:
-                fig_pop = go.Figure(
-                    go.Bar(
-                        x=labels,
-                        y=[r["population_2024"] for r in dist_rows],
-                        marker_color=colors,
-                        text=[f"{r['population_2024']:,}".replace(",", " ") for r in dist_rows],
-                        textposition="outside",
-                    )
+                fig_acc.update_xaxes(title="Communes", gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                fig_acc.update_yaxes(autorange="reversed", automargin=True, gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                st.plotly_chart(fig_acc, use_container_width=True)
+            with c_cov:
+                tc = dataset.get("table_counts") or {}
+                total_pop_val = int(df_communes["population_2024"].dropna().sum())
+                st.markdown(
+                    f"""
+                    <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;padding:16px 18px;
+                                height:265px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;">
+                        <div>
+                            <div style="font-size:13.5px;font-weight:700;color:#1E3A52;margin-bottom:6px;">
+                                Couverture des Données & État Météo
+                            </div>
+                            <div style="font-size:11.5px;color:#64748B;line-height:1.5;">
+                                Aucune ligne <code>DATA_AVAILABLE</code> dans <code>weather.risk_daily</code>.
+                                L'analyse territoriale s'appuie sur les données validées HCP 2024 et ORS v2.
+                            </div>
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11.5px;">
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+                                <div style="color:#64748B;font-size:10.5px;">Couverture ORS v2</div>
+                                <div style="color:#0D5C75;font-weight:800;font-size:15px;">{len(valid_t)} / 146</div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+                                <div style="color:#64748B;font-size:10.5px;">Population RGPH 2024</div>
+                                <div style="color:#1E3A52;font-weight:800;font-size:15px;">{_fmt_gr_number(total_pop_val)}</div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+                                <div style="color:#64748B;font-size:10.5px;">risk_daily valides</div>
+                                <div style="color:#64748B;font-weight:800;font-size:15px;">{kpis['available_count']} / 146</div>
+                            </div>
+                            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+                                <div style="color:#64748B;font-size:10.5px;">Seuils climat (DB)</div>
+                                <div style="color:#1E3A52;font-weight:800;font-size:15px;">{tc.get('thresholds', 0)}</div>
+                            </div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
                 )
-                fig_pop.update_layout(
-                    title="Population concernée (RGPH 2024) par niveau",
-                    height=265,
-                    margin={"l": 32, "r": 16, "t": 40, "b": 38},
-                    paper_bgcolor="#FFFFFF",
-                    plot_bgcolor="#FFFFFF",
-                    font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
-                )
-                fig_pop.update_xaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
-                fig_pop.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
-                st.plotly_chart(fig_pop, use_container_width=True)
 
     with tab_top:
         top10_df = analytics.get("top10")
@@ -1201,7 +1598,36 @@ def render_global_risk_map(
                 fig_top.update_yaxes(gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
                 st.plotly_chart(fig_top, use_container_width=True)
             else:
-                st.info("Top 10 indisponible : aucun score validé `DATA_AVAILABLE` dans `weather.risk_daily`.")
+                remote10 = (
+                    df_communes.dropna(subset=["temps_min"])
+                    .sort_values("temps_min", ascending=False)
+                    .head(10)
+                )
+                fig_remote = go.Figure(
+                    go.Bar(
+                        y=remote10["name_fr"].tolist(),
+                        x=remote10["temps_min"].tolist(),
+                        orientation="h",
+                        marker_color="#EA580C",
+                        text=[
+                            f"{t:.1f} min · {_fmt_gr_number(p, ' hab.')}"
+                            for t, p in zip(remote10["temps_min"], remote10["population_2024"], strict=False)
+                        ],
+                        textposition="outside",
+                        cliponaxis=False,
+                    )
+                )
+                fig_remote.update_layout(
+                    title="Top 10 communes les plus éloignées (ORS v2 — en attente scores météo)",
+                    height=280,
+                    margin={"l": 12, "r": 120, "t": 38, "b": 28},
+                    paper_bgcolor="#FFFFFF",
+                    plot_bgcolor="#FFFFFF",
+                    font={"family": WELLNEST_FONT_STACK, "color": WELLNEST_PALETTE["text"], "size": 11},
+                )
+                fig_remote.update_xaxes(title="Minutes", gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                fig_remote.update_yaxes(autorange="reversed", automargin=True, gridcolor=WELLNEST_PALETTE["border"], zeroline=False)
+                st.plotly_chart(fig_remote, use_container_width=True)
         with c_dom:
             total_dom = sum(r["communes"] for r in dom_rows) if dom_rows else 0
             if dom_rows and total_dom > 0:
@@ -1232,7 +1658,7 @@ def render_global_risk_map(
                 )
                 st.plotly_chart(fig_dom, use_container_width=True)
             else:
-                st.info("Facteurs dominants indisponibles sans lignes `DATA_AVAILABLE` dans `weather.risk_daily`.")
+                st.info("Facteurs dominants D-018 en attente de lignes `DATA_AVAILABLE` dans `weather.risk_daily`.")
 
     with tab_table:
         tc = dataset.get("table_counts") or {}
@@ -1242,25 +1668,78 @@ def render_global_risk_map(
             f"`weather.thresholds` : **{tc.get('thresholds', 0)}** · "
             f"`weather.weather_daily` : **{tc.get('weather_daily', 0)}**"
         )
-        show_cols = [
-            "commune_code",
-            "name_fr",
-            "province",
-            "population_2024",
-            "precip_mm",
-            "tmax_c",
-            "danger",
-            "temps_min",
-            "classe_trajet",
-            "hospital_name",
-            "score",
-            "niveau",
-            "raison",
-            "data_status",
-        ]
-        st.dataframe(
-            scoped_df[[c for c in show_cols if c in scoped_df.columns]],
-            use_container_width=True,
-            hide_index=True,
-            height=290,
+        tbl_rows = []
+        for idx_r, (_, r) in enumerate(scoped_df.iterrows()):
+            r_bg = "#FFFFFF" if idx_r % 2 == 0 else "#F8FAFC"
+            niv = str(r.get("niveau") or "").lower()
+            if niv in HIGH_CONTRAST_RISK_BADGES:
+                nbg, nfg, nbd = HIGH_CONTRAST_RISK_BADGES[niv]
+                niv_pill = (
+                    f"<span style='background:{nbg};color:{nfg};border:1px solid {nbd};"
+                    f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;'>{html.escape(niv)}</span>"
+                )
+            else:
+                niv_pill = "<span style='color:#64748B;'>—</span>"
+
+            st_txt = str(r.get("data_status") or "DATA_UNAVAILABLE")
+            if st_txt == "DATA_AVAILABLE":
+                sbg, sfg, sbd = HIGH_CONTRAST_RISK_BADGES["vert"]
+            elif st_txt == "DATA_INSUFFICIENT":
+                sbg, sfg, sbd = HIGH_CONTRAST_RISK_BADGES["jaune"]
+            else:
+                sbg, sfg, sbd = HIGH_CONTRAST_RISK_BADGES["unavailable"]
+            st_pill = (
+                f"<span style='background:{sbg};color:{sfg};border:1px solid {sbd};"
+                f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(st_txt)}</span>"
+            )
+
+            sc_str = f"{int(r['score'])}/9" if pd.notna(r.get("score")) else "—"
+            dng_str = f"{int(r['danger'])}/3" if pd.notna(r.get("danger")) else "—"
+            cls_str = f"Cl. {int(r['classe_trajet'])}" if pd.notna(r.get("classe_trajet")) else "—"
+            rain_str = f"{float(r['precip_mm']):.1f}" if pd.notna(r.get("precip_mm")) else "—"
+            tmax_str = f"{float(r['tmax_c']):.1f}" if pd.notna(r.get("tmax_c")) else "—"
+            t_str = f"{float(r['temps_min']):.1f}" if pd.notna(r.get("temps_min")) else "—"
+            pop_str = _fmt_gr_number(r.get("population_2024")) if pd.notna(r.get("population_2024")) else "—"
+            rsn_str = str(r.get("raison") or "—")
+            hosp_str = str(r.get("hospital_name") or "—")
+            tbl_rows.append(
+                f"<tr style='background:{r_bg};border-bottom:1px solid #E2E8F0;'>"
+                f"<td style='padding:7px 9px;font-family:monospace;font-size:11px;color:#334155;white-space:nowrap;'>{html.escape(str(r.get('commune_code') or ''))}</td>"
+                f"<td style='padding:7px 9px;font-weight:700;color:#0B2235;white-space:nowrap;'>{html.escape(str(r.get('name_fr') or ''))}</td>"
+                f"<td style='padding:7px 9px;color:#334155;white-space:nowrap;'>{html.escape(str(r.get('province') or ''))}</td>"
+                f"<td style='padding:7px 9px;text-align:right;color:#0B2235;white-space:nowrap;'>{html.escape(pop_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:right;color:#0284C7;font-weight:600;'>{html.escape(rain_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:right;color:#EA580C;font-weight:600;'>{html.escape(tmax_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:center;font-weight:700;color:#0B2235;'>{html.escape(dng_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:right;font-weight:700;color:#0D5C75;'>{html.escape(t_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:center;color:#334155;white-space:nowrap;'>{html.escape(cls_str)}</td>"
+                f"<td style='padding:7px 9px;color:#1E293B;min-width:160px;'>{html.escape(hosp_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:center;font-weight:800;color:#0B2235;'>{html.escape(sc_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:center;'>{niv_pill}</td>"
+                f"<td style='padding:7px 9px;color:#334155;'>{html.escape(rsn_str)}</td>"
+                f"<td style='padding:7px 9px;text-align:center;'>{st_pill}</td>"
+                "</tr>"
+            )
+        st.markdown(
+            "<div style='width:100%;overflow-x:auto;max-height:360px;overflow-y:auto;"
+            "border:1px solid #E2E8F0;border-radius:10px;box-shadow:0 2px 10px rgba(15,23,42,0.04);'>"
+            "<table style='width:100%;border-collapse:collapse;font-size:12px;text-align:left;'>"
+            "<thead><tr style='background:#0D5C75;color:#FFFFFF;position:sticky;top:0;z-index:1;white-space:nowrap;'>"
+            "<th style='padding:9px 9px;font-weight:700;'>Code</th>"
+            "<th style='padding:9px 9px;font-weight:700;'>Commune</th>"
+            "<th style='padding:9px 9px;font-weight:700;'>Province</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:right;'>Population</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:right;'>Pluie (mm)</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:right;'>Tmax (°C)</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:center;'>Danger</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:right;'>Trajet (min)</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:center;'>Classe</th>"
+            "<th style='padding:9px 9px;font-weight:700;'>Hôpital de référence</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:center;'>Score</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:center;'>Niveau</th>"
+            "<th style='padding:9px 9px;font-weight:700;'>Raison</th>"
+            "<th style='padding:9px 9px;font-weight:700;text-align:center;'>Statut</th>"
+            "</tr></thead>"
+            f"<tbody>{''.join(tbl_rows)}</tbody></table></div>",
+            unsafe_allow_html=True,
         )

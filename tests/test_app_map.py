@@ -133,7 +133,7 @@ class AppMapTests(unittest.TestCase):
                 expected_colors[feature["properties"]["milieu"]],
             )
             self.assertEqual(style["color"], "#FFFFFF")
-            self.assertEqual(style["weight"], 1.15)
+            self.assertEqual(style["weight"], 1.0)
             self.assertEqual(style["fillOpacity"], 0.70)
             self.assertEqual(
                 layer.highlight_function(feature)["color"],

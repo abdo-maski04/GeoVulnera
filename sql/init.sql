@@ -13,8 +13,10 @@ CREATE TABLE IF NOT EXISTS weather.weather_daily (
 CREATE TABLE IF NOT EXISTS weather.thresholds (
     commune_code TEXT     NOT NULL,
     month        SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
-    rain_p65 DOUBLE PRECISION, rain_p80 DOUBLE PRECISION, rain_p90 DOUBLE PRECISION,
-    heat_p65 DOUBLE PRECISION, heat_p80 DOUBLE PRECISION, heat_p90 DOUBLE PRECISION,
+    rain_p65     DOUBLE PRECISION, rain_p80     DOUBLE PRECISION, rain_p90     DOUBLE PRECISION,
+    heat_p65     DOUBLE PRECISION, heat_p80     DOUBLE PRECISION, heat_p90     DOUBLE PRECISION,
+    rain_3d_p65  DOUBLE PRECISION, rain_3d_p80  DOUBLE PRECISION, rain_3d_p90  DOUBLE PRECISION,
+    ann_heat_p80 DOUBLE PRECISION, ann_heat_p90 DOUBLE PRECISION, ann_heat_p95 DOUBLE PRECISION,
     computed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (commune_code, month)
 );
@@ -44,9 +46,19 @@ CREATE TABLE IF NOT EXISTS weather.risk_daily (
     score               SMALLINT          CHECK (score IN (0, 1, 2, 3, 4, 6, 9)),
     niveau              TEXT              CHECK (niveau IN ('vert', 'jaune', 'orange', 'rouge')),
     raison              TEXT              CHECK (raison IN ('pluie', 'chaleur', 'eloignement')),
-    data_status         TEXT     NOT NULL DEFAULT 'DATA_AVAILABLE'
-                                          CHECK (data_status IN ('DATA_AVAILABLE', 'DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')),
-    computed_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    data_status            TEXT     NOT NULL DEFAULT 'DATA_AVAILABLE'
+                                              CHECK (data_status IN ('DATA_AVAILABLE', 'DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')),
+    precip_24h             REAL,
+    rain_level_24h         SMALLINT          CHECK (rain_level_24h BETWEEN 0 AND 3),
+    precip_forecast_3d     REAL,
+    rain_level_forecast_3d SMALLINT          CHECK (rain_level_forecast_3d BETWEEN 0 AND 3),
+    rain_danger_score      SMALLINT          CHECK (rain_danger_score BETWEEN 0 AND 3),
+    rain_status            TEXT              CHECK (rain_status IN ('DATA_AVAILABLE', 'DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')),
+    rain_quality           TEXT              CHECK (rain_quality IN ('COMPLETE', 'PARTIAL', 'UNAVAILABLE')),
+    rain_pattern           TEXT              CHECK (rain_pattern IN ('pic_intense_24h', 'accumulation_previsionnelle_3j', 'aucun_danger', 'donnees_insuffisantes')),
+    heat_danger_score      SMALLINT          CHECK (heat_danger_score BETWEEN 0 AND 3),
+    heat_status            TEXT              CHECK (heat_status IN ('DATA_AVAILABLE', 'DATA_INSUFFICIENT', 'DATA_UNAVAILABLE')),
+    computed_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (commune_code, forecast_issued_on, target_date),
     CONSTRAINT risk_daily_status_consistency CHECK (
         (

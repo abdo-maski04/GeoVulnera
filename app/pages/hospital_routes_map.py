@@ -29,9 +29,11 @@ HAZARDS_GEOJSON = ROOT / "data" / "processed" / "hazards" / "tta_territorial_con
 ISOCHRONES_GEOJSON = ROOT / "data" / "processed" / "isochrones_tta_estimated.geojson"
 
 try:
-    from data_loader import load_v2_routes_consolidated
+    from components.icons import icon_tile, lucide_svg, title_with_icon
+    from data_loader import get_clipped_hillshade_b64, load_v2_routes_consolidated
 except ImportError:
-    from app.data_loader import load_v2_routes_consolidated
+    from app.components.icons import icon_tile, lucide_svg, title_with_icon
+    from app.data_loader import get_clipped_hillshade_b64, load_v2_routes_consolidated
 
 try:
     from pages.leaflet_sig_builder import generate_leaflet_sig_html
@@ -84,6 +86,7 @@ def _load_auxiliary_layers() -> dict[str, Any]:
         "hazards": None,
         "isochrones": None,
         "terrain_bounds": [-6.2923, 34.4560, -3.7540, 35.9730],
+        "terrain_png_b64": None,
     }
 
     if HYDRO_RIVERS_GEOJSON.exists():
@@ -132,6 +135,12 @@ def _load_auxiliary_layers() -> dict[str, Any]:
         except Exception:
             pass
 
+    if TERRAIN_PNG.exists():
+        try:
+            data["terrain_png_b64"] = get_clipped_hillshade_b64(TERRAIN_PNG, data["terrain_bounds"]) or None
+        except Exception:
+            data["terrain_png_b64"] = None
+
     return data
 
 
@@ -172,7 +181,14 @@ def _pydeck_bottom_left_legend_html(active_layers: dict[str, bool]) -> str:
     if active_layers.get("hazards"):
         parts.append("<div><b>Contraintes ABHL :</b> <span style='color:#0284c7;'>■</span> Crues · <span style='color:#ea580c;'>■</span> Pentes</div>")
     if active_layers.get("isochrones"):
-        parts.append("<div><b>Isochrones :</b> 15 / 30 / 45 / 60 min</div>")
+        parts.append(
+            "<div><b>Isochrones :</b> "
+            "<span style='color:#059669;'>■</span> ≤15m · "
+            "<span style='color:#14B8A6;'>■</span> 15–30m · "
+            "<span style='color:#F59E0B;'>■</span> 30–45m · "
+            "<span style='color:#EA580C;'>■</span> 45–60m · "
+            "<span style='color:#DC2626;'>■</span> &gt;60m</div>"
+        )
     if active_layers.get("terrain"):
         parts.append("<div><b>Relief :</b> MNT Copernicus</div>")
     if active_layers.get("origins"):
@@ -185,6 +201,260 @@ def _pydeck_bottom_left_legend_html(active_layers: dict[str, bool]) -> str:
         "box-shadow:0 4px 14px rgba(30,58,82,0.08);line-height:1.5;'>"
         "<div style='font-weight:700;color:#1E3A52;margin-bottom:3px;'>Légende des couches actives</div>"
         f"{body}</div>"
+    )
+
+
+def _build_threshold_isochrones_geojson(
+    routes_df: pd.DataFrame,
+    communes_gj: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Regroupe les vrais polygones communaux par palier exact de temps de trajet (ordre inversé)."""
+    empty_fc: dict[str, Any] = {"type": "FeatureCollection", "features": []}
+    if routes_df.empty or not communes_gj:
+        return empty_fc
+
+    geom_by_code = {
+        str(feat.get("properties", {}).get("commune_code")): feat.get("geometry")
+        for feat in communes_gj.get("features", [])
+        if feat.get("properties", {}).get("commune_code") and feat.get("geometry")
+    }
+    if not geom_by_code:
+        return empty_fc
+
+    try:
+        from shapely.geometry import mapping, shape
+        from shapely.ops import unary_union
+    except Exception:
+        return empty_fc
+
+    total_scope = len(routes_df)
+    total_pop_scope = float(routes_df["population_2024"].fillna(0).sum()) if "population_2024" in routes_df.columns else 0.0
+
+    # Ordre inversé : palier le plus large / critique en premier, palier ≤ 15 min au-dessus
+    band_specs = [
+        (
+            "gt60",
+            "Accès > 60 min",
+            "Isolement sanitaire critique",
+            60.0,
+            None,
+            "#DC2626",
+            0.45,
+            [220, 38, 38, 115],
+            [220, 38, 38, 220],
+            1,
+        ),
+        (
+            "45_60",
+            "Accès 45–60 min",
+            "Accès contraint",
+            45.0,
+            60.0,
+            "#EA580C",
+            0.50,
+            [234, 88, 12, 128],
+            [234, 88, 12, 220],
+            2,
+        ),
+        (
+            "30_45",
+            "Accès 30–45 min",
+            "Accès modéré",
+            30.0,
+            45.0,
+            "#F59E0B",
+            0.50,
+            [245, 158, 11, 128],
+            [245, 158, 11, 220],
+            3,
+        ),
+        (
+            "15_30",
+            "Accès 15–30 min",
+            "Accès rapide",
+            15.0,
+            30.0,
+            "#14B8A6",
+            0.50,
+            [20, 184, 166, 128],
+            [20, 184, 166, 220],
+            4,
+        ),
+        (
+            "le15",
+            "Accès ≤ 15 min",
+            "Urgence immédiate",
+            None,
+            15.0,
+            "#059669",
+            0.55,
+            [5, 150, 105, 140],
+            [5, 150, 105, 220],
+            5,
+        ),
+    ]
+
+    features: list[dict[str, Any]] = []
+    temps_series = pd.to_numeric(routes_df["temps_min"], errors="coerce")
+    for (
+        band_key,
+        band_label,
+        threshold_cat,
+        min_t,
+        max_t,
+        hex_color,
+        fill_opacity,
+        fill_rgba,
+        line_rgba,
+        sort_order,
+    ) in band_specs:
+        mask = temps_series.notna()
+        if min_t is not None:
+            mask &= temps_series > min_t
+        if max_t is not None:
+            mask &= temps_series <= max_t
+        band_df = routes_df[mask]
+        if band_df.empty:
+            continue
+
+        shapes = []
+        for code in band_df["commune_code"].astype(str):
+            raw_geom = geom_by_code.get(code)
+            if not raw_geom:
+                continue
+            try:
+                geom = shape(raw_geom)
+                if not geom.is_valid:
+                    geom = geom.buffer(0)
+                if not geom.is_empty:
+                    shapes.append(geom)
+            except Exception:
+                continue
+
+        if not shapes:
+            continue
+
+        merged = unary_union(shapes)
+        if merged.is_empty:
+            continue
+
+        pop_band = int(band_df["population_2024"].fillna(0).sum()) if "population_2024" in band_df.columns else 0
+        pct_pop = round((pop_band / total_pop_scope) * 100.0, 1) if total_pop_scope > 0 else 0.0
+        features.append({
+            "type": "Feature",
+            "geometry": mapping(merged),
+            "properties": {
+                "band_key": band_key,
+                "band_label": band_label,
+                "threshold_category": threshold_cat,
+                "isochrone_min": int(max_t) if max_t is not None else 61,
+                "color": hex_color,
+                "fill_opacity": fill_opacity,
+                "fill_color": fill_rgba,
+                "line_color": line_rgba,
+                "nb_communes_couvertes": int(len(band_df)),
+                "population_couverte": pop_band,
+                "pct_population_regionale": pct_pop,
+                "total_communes_scope": int(total_scope),
+                "sort_order": sort_order,
+            },
+        })
+
+    return {"type": "FeatureCollection", "features": features}
+
+
+@st.cache_data(show_spinner=False)
+def _cached_hospital_leaflet_html(
+    selected_province: str,
+    selected_status: str,
+    selected_hospital: str,
+    selected_commune_code: str | None,
+    active_layers_items: tuple[tuple[str, bool], ...],
+    _filtered_df: pd.DataFrame,
+    _hospitals_df: pd.DataFrame,
+    _communes_gj: dict[str, Any],
+    _aux_layers: dict[str, Any],
+) -> str:
+    del selected_province, selected_status, selected_hospital
+    active_layers = dict(active_layers_items)
+    empty_fc = {"type": "FeatureCollection", "features": []}
+    active_codes = set(_filtered_df["commune_code"])
+    filtered_communes_gj = (
+        {
+            "type": "FeatureCollection",
+            "features": [
+                f
+                for f in _communes_gj.get("features", [])
+                if f.get("properties", {}).get("commune_code") in active_codes
+            ],
+        }
+        if _communes_gj
+        else empty_fc
+    )
+    routes_gj = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": row["path"] if isinstance(row["path"], list) else [],
+                },
+                "properties": {
+                    k: _clean_prop_val(v)
+                    for k, v in row.items()
+                    if k not in ("path", "geometry")
+                },
+            }
+            for _, row in _filtered_df.iterrows()
+        ],
+    }
+    visible_hosp_ids = set(_filtered_df["hospital_osm_id"]) if not _filtered_df.empty else set()
+    visible_hospitals_tbl = (
+        _hospitals_df[_hospitals_df["osm_id"].isin(visible_hosp_ids)]
+        if visible_hosp_ids
+        else _hospitals_df.iloc[0:0]
+    )
+    hospitals_gj = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [float(row["lon"]), float(row["lat"])],
+                },
+                "properties": {
+                    k: _clean_prop_val(v)
+                    for k, v in row.items()
+                    if k not in ("lat", "lon", "geometry")
+                },
+            }
+            for _, row in visible_hospitals_tbl.iterrows()
+            if pd.notna(row.get("lat")) and pd.notna(row.get("lon"))
+        ],
+    }
+
+    threshold_isochrones_gj = (
+        _build_threshold_isochrones_geojson(_filtered_df, _communes_gj)
+        if active_layers.get("isochrones")
+        else empty_fc
+    )
+
+    return generate_leaflet_sig_html(
+        routes_geojson=routes_gj,
+        hospitals_geojson=hospitals_gj,
+        communes_geojson=filtered_communes_gj,
+        hydro_rivers_geojson=(_aux_layers.get("hydro_rivers") or empty_fc) if active_layers.get("hydro") else empty_fc,
+        hydro_basins_geojson=(_aux_layers.get("hydro_basins") or empty_fc) if active_layers.get("hydro") else empty_fc,
+        hazards_geojson=(_aux_layers.get("hazards") or empty_fc) if active_layers.get("hazards") else empty_fc,
+        isochrones_geojson=threshold_isochrones_gj,
+        terrain_bounds=_aux_layers.get("terrain_bounds", [-6.2923, 34.4560, -3.7540, 35.9730]),
+        height=740,
+        active_layers=active_layers,
+        selected_commune_code=selected_commune_code,
+        embedded_mode=True,
+        terrain_png_b64=_aux_layers.get("terrain_png_b64"),
     )
 
 
@@ -208,7 +478,18 @@ def render_hospital_routes_map(
         <style>
         .st-key-hr_controls_card,
         .st-key-hr_route_detail_card {
-            min-height: 675px;
+            min-height: 740px;
+        }
+        .st-key-hr_map_frame [data-testid="stTabs"] > div:first-child {
+            margin-bottom: 4px !important;
+        }
+        .st-key-hr_map_frame [data-baseweb="tab-panel"] {
+            padding-top: 2px !important;
+            margin-top: 0 !important;
+        }
+        .st-key-hr_map_frame iframe {
+            display: block !important;
+            margin-top: 0 !important;
         }
         @media (max-width: 900px) {
             .st-key-hr_controls_card,
@@ -224,11 +505,11 @@ def render_hospital_routes_map(
     province_list = ["Toutes les provinces"] + sorted(routes_df["province"].unique().tolist())
     status_options = [
         "Tous les statuts (146)",
-        "⏱️ Urgence vitale (≤ 30 min)",
-        "⚠️ Délai modéré (30 à 60 min)",
-        "🚨 Isolement sanitaire critique (> 60 min)",
-        "🔄 Recalculés ORS v2 (50)",
-        "🛡️ Protégés v1 (96)",
+        "Urgence vitale (≤ 30 min)",
+        "Délai modéré (30 à 60 min)",
+        "Isolement sanitaire critique (> 60 min)",
+        "Recalculés ORS v2 (50)",
+        "Protégés v1 (96)",
     ]
     hosp_names = ["Tous les hôpitaux"] + sorted(hospitals_df["name"].unique().tolist())
     commune_choices = ["Toutes les communes"] + [
@@ -254,16 +535,12 @@ def render_hospital_routes_map(
     # Zone d'en-tête compacte ~70 px (alimentée dynamiquement après filtrage via placeholders ou pré-calcul)
     header_placeholder = st.empty()
 
-    # Organisation en 3 colonnes : Filtres gauche (~23%) · Carte centre (~55%) · Fiche droite (~22%)
-    col_left, col_center, col_right = st.columns([1.05, 2.55, 1.05], gap="medium")
+    # Organisation en 3 colonnes : Filtres gauche · Carte centre (~60%+) · Fiche droite
+    col_left, col_center, col_right = st.columns([0.85, 2.65, 0.95], gap="medium")
 
     with col_left:
         with st.container(border=True, key="hr_controls_card"):
-            st.markdown(
-                "<div style='font-size:15px;font-weight:700;color:#1B2B3A;border-bottom:1px solid #E6EBEF;padding-bottom:8px;margin-bottom:10px;'>"
-                "⚙️ Filtres & Couches</div>",
-                unsafe_allow_html=True,
-            )
+            st.markdown(title_with_icon("sliders-horizontal", "Filtres & Couches", tone="blue", size=17, tile_size=30), unsafe_allow_html=True)
             selected_province = st.selectbox("Province / Préfecture :", province_list, key="v2_filter_province")
             selected_status = st.selectbox("Délai d'accès & Statut :", status_options, key="v2_filter_status")
             selected_hospital = st.selectbox("Hôpital de destination :", hosp_names, key="v2_filter_hospital")
@@ -278,14 +555,14 @@ def render_hospital_routes_map(
                 "<div style='font-size:11px;font-weight:700;color:#7C8B99;text-transform:uppercase;margin:10px 0 6px;'>Couches actives</div>",
                 unsafe_allow_html=True,
             )
-            show_routes = st.checkbox("🛣️ Itinéraires routiers", value=True, key="v2_show_routes")
-            show_polygons = st.checkbox("🗺️ Limites communales", value=True, key="v2_show_polygons")
-            show_hospitals = st.checkbox("🏥 Hôpitaux publics", value=True, key="v2_show_hospitals")
-            show_hydro = st.checkbox("🌊 Réseau hydrographique", value=True, key="v2_show_hydro")
-            show_terrain = st.checkbox("🏔️ Relief MNT", value=True, key="v2_show_terrain")
-            show_hazards = st.checkbox("⚠️ Contraintes ABHL", value=False, key="v2_show_hazards")
-            show_origins = st.checkbox("📍 Chefs-lieux communaux", value=False, key="v2_show_origins")
-            show_isochrones = st.checkbox("⏱️ Isochrones d'urgence", value=False, key="v2_show_isochrones")
+            show_routes = st.checkbox("Itinéraires routiers", value=True, key="v2_show_routes")
+            show_polygons = st.checkbox("Limites communales", value=True, key="v2_show_polygons")
+            show_hospitals = st.checkbox("Hôpitaux publics", value=True, key="v2_show_hospitals")
+            show_hydro = st.checkbox("Réseau hydrographique", value=True, key="v2_show_hydro")
+            show_terrain = st.checkbox("Relief MNT", value=True, key="v2_show_terrain")
+            show_hazards = st.checkbox("Contraintes ABHL", value=False, key="v2_show_hazards")
+            show_origins = st.checkbox("Chefs-lieux communaux", value=False, key="v2_show_origins")
+            show_isochrones = st.checkbox("Isochrones d'urgence", value=False, key="v2_show_isochrones")
 
             if st.button("Réinitialiser", key="hr_btn_reset", use_container_width=True):
                 st.session_state["_hr_do_reset"] = True
@@ -295,15 +572,15 @@ def render_hospital_routes_map(
     filtered_df = routes_df.copy()
     if selected_province != "Toutes les provinces":
         filtered_df = filtered_df[filtered_df["province"] == selected_province]
-    if selected_status == "⏱️ Urgence vitale (≤ 30 min)":
+    if selected_status == "Urgence vitale (≤ 30 min)":
         filtered_df = filtered_df[filtered_df["temps_min"] <= 30.0]
-    elif selected_status == "⚠️ Délai modéré (30 à 60 min)":
+    elif selected_status == "Délai modéré (30 à 60 min)":
         filtered_df = filtered_df[(filtered_df["temps_min"] > 30.0) & (filtered_df["temps_min"] <= 60.0)]
-    elif selected_status == "🚨 Isolement sanitaire critique (> 60 min)":
+    elif selected_status == "Isolement sanitaire critique (> 60 min)":
         filtered_df = filtered_df[filtered_df["temps_min"] > 60.0]
-    elif selected_status == "🔄 Recalculés ORS v2 (50)":
+    elif selected_status == "Recalculés ORS v2 (50)":
         filtered_df = filtered_df[filtered_df["is_recalculated"]]
-    elif selected_status == "🛡️ Protégés v1 (96)":
+    elif selected_status == "Protégés v1 (96)":
         filtered_df = filtered_df[~filtered_df["is_recalculated"]]
     if selected_hospital != "Tous les hôpitaux":
         filtered_df = filtered_df[filtered_df["hospital_canonical"] == selected_hospital]
@@ -323,9 +600,8 @@ def render_hospital_routes_map(
         f"""
         <div class="wellnest-compact-header">
             <div>
-                <h2 class="wellnest-compact-title">🛣️ Itinéraires vers les hôpitaux</h2>
-                <p class="wellnest-compact-sub">Accessibilité routière ORS v2 des 146 communes vers les hôpitaux publics de référence</p>
-            </div>
+                <div style="display:flex;align-items:center;gap:10px;">{icon_tile("route", tone="blue", size=20, tile_size=38)}<div><h2 class="wellnest-compact-title">Itinéraires vers les hôpitaux</h2>
+                <p class="wellnest-compact-sub">Accessibilité routière ORS v2 des 146 communes vers les hôpitaux publics de référence</p></div></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <span style="background:#D9F5F3;color:#1E3A52;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;">
                     {total_displayed} / 146 communes
@@ -359,107 +635,50 @@ def render_hospital_routes_map(
             tab_sig, tab_pydeck = st.tabs(["Carte interactive", "Vue 3D"])
 
             with tab_sig:
-                active_codes = set(filtered_df["commune_code"])
-                filtered_communes_gj = (
-                    {
-                        "type": "FeatureCollection",
-                        "features": [
-                            f
-                            for f in communes_gj.get("features", [])
-                            if f.get("properties", {}).get("commune_code") in active_codes
-                        ],
-                    }
-                    if communes_gj
-                    else {"type": "FeatureCollection", "features": []}
-                )
-                routes_gj = {
-                    "type": "FeatureCollection",
-                    "features": [
-                        {
-                            "type": "Feature",
-                            "geometry": {
-                                "type": "LineString",
-                                "coordinates": row["path"] if isinstance(row["path"], list) else [],
-                            },
-                            "properties": {
-                                k: _clean_prop_val(v)
-                                for k, v in row.items()
-                                if k not in ("path", "geometry")
-                            },
-                        }
-                        for _, row in filtered_df.iterrows()
-                    ],
-                }
-                visible_hosp_ids = set(filtered_df["hospital_osm_id"]) if not filtered_df.empty else set()
-                visible_hospitals_tbl = (
-                    hospitals_df[hospitals_df["osm_id"].isin(visible_hosp_ids)]
-                    if visible_hosp_ids
-                    else hospitals_df.iloc[0:0]
-                )
-                hospitals_gj = {
-                    "type": "FeatureCollection",
-                    "features": [
-                        {
-                            "type": "Feature",
-                            "geometry": {
-                                "type": "Point",
-                                "coordinates": [float(row["lon"]), float(row["lat"])],
-                            },
-                            "properties": {
-                                k: _clean_prop_val(v)
-                                for k, v in row.items()
-                                if k not in ("lat", "lon", "geometry")
-                            },
-                        }
-                        for _, row in visible_hospitals_tbl.iterrows()
-                        if pd.notna(row.get("lat")) and pd.notna(row.get("lon"))
-                    ],
-                }
-
-                leaflet_html = generate_leaflet_sig_html(
-                    routes_geojson=routes_gj,
-                    hospitals_geojson=hospitals_gj,
-                    communes_geojson=filtered_communes_gj,
-                    hydro_rivers_geojson=aux_layers.get("hydro_rivers") or {"type": "FeatureCollection", "features": []},
-                    hydro_basins_geojson=aux_layers.get("hydro_basins") or {"type": "FeatureCollection", "features": []},
-                    hazards_geojson=aux_layers.get("hazards") or {"type": "FeatureCollection", "features": []},
-                    isochrones_geojson=aux_layers.get("isochrones") or {"type": "FeatureCollection", "features": []},
-                    terrain_bounds=aux_layers.get("terrain_bounds", [-6.2923, 34.4560, -3.7540, 35.9730]),
-                    height=590,
-                    active_layers=active_layers,
+                leaflet_html = _cached_hospital_leaflet_html(
+                    selected_province=selected_province,
+                    selected_status=selected_status,
+                    selected_hospital=selected_hospital,
                     selected_commune_code=selected_commune_code,
-                    embedded_mode=True,
+                    active_layers_items=tuple(sorted(active_layers.items())),
+                    _filtered_df=filtered_df,
+                    _hospitals_df=hospitals_df,
+                    _communes_gj=communes_gj or {},
+                    _aux_layers=aux_layers,
                 )
-                components.html(leaflet_html, height=605, scrolling=False)
+                components.html(leaflet_html, height=745, scrolling=False)
 
             with tab_pydeck:
                 layers = []
                 if show_terrain and TERRAIN_PNG.exists():
                     terrain_bounds = aux_layers.get("terrain_bounds", [-6.2923, 34.4560, -3.7540, 35.9730])
+                    terrain_img = aux_layers.get("terrain_png_b64") or str(TERRAIN_PNG.resolve())
                     layers.append(
                         pdk.Layer(
                             "BitmapLayer",
                             id="terrain-hillshade-layer",
-                            image=str(TERRAIN_PNG.resolve()),
+                            image=terrain_img,
                             bounds=terrain_bounds,
                             opacity=0.70,
                         )
                     )
-                if show_isochrones and aux_layers.get("isochrones"):
-                    layers.append(
-                        pdk.Layer(
-                            "GeoJsonLayer",
-                            id="isochrones-layer",
-                            data=aux_layers["isochrones"],
-                            opacity=0.60,
-                            stroked=True,
-                            filled=True,
-                            get_fill_color="properties.fill_color",
-                            get_line_color="properties.line_color",
-                            line_width_min_pixels=1,
-                            pickable=True,
+                if show_isochrones:
+                    iso_3d_gj = _build_threshold_isochrones_geojson(filtered_df, communes_gj)
+                    if iso_3d_gj.get("features"):
+                        layers.append(
+                            pdk.Layer(
+                                "GeoJsonLayer",
+                                id="isochrones-layer",
+                                data=iso_3d_gj,
+                                opacity=0.65,
+                                stroked=True,
+                                filled=True,
+                                get_fill_color="properties.fill_color",
+                                get_line_color="properties.line_color",
+                                line_width_min_pixels=1,
+                                pickable=True,
+                            )
                         )
-                    )
                 if show_hazards and aux_layers.get("hazards"):
                     layers.append(
                         pdk.Layer(
@@ -565,7 +784,7 @@ def render_hospital_routes_map(
                         pitch=30 if not selected_commune_code else 40,
                         bearing=0,
                     ),
-                    map_style="mapbox://styles/mapbox/light-v10" if hasattr(pdk.map_styles, "LIGHT") else "light",
+                    map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
                 )
                 st.pydeck_chart(deck, use_container_width=True)
                 st.markdown(_pydeck_bottom_left_legend_html(active_layers), unsafe_allow_html=True)
@@ -573,11 +792,7 @@ def render_hospital_routes_map(
     # COLONNE DROITE (~22%) — Itinéraire sélectionné
     with col_right:
         with st.container(border=True, key="hr_route_detail_card"):
-            st.markdown(
-                "<div style='font-size:15px;font-weight:700;color:#1B2B3A;border-bottom:1px solid #E6EBEF;padding-bottom:8px;margin-bottom:10px;'>"
-                "📍 Itinéraire sélectionné</div>",
-                unsafe_allow_html=True,
-            )
+            st.markdown(title_with_icon("map-pin", "Itinéraire sélectionné", tone="aqua", size=17, tile_size=30), unsafe_allow_html=True)
             if selected_commune_code and not filtered_df.empty:
                 c_row = filtered_df.iloc[0]
                 cls_lbl, cls_bg, cls_fg = _access_class_info(c_row.get("temps_min"))
@@ -611,8 +826,8 @@ def render_hospital_routes_map(
                     </div>
                     <div style="background:#D9F5F3;border-left:4px solid #8BE3E0;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
                         <div style="font-size:11px;color:#1E3A52;font-weight:600;">Hôpital de destination</div>
-                        <div style="font-size:13.5px;color:#1B2B3A;font-weight:700;margin-top:2px;">
-                            🏥 {html.escape(str(c_row['hospital_canonical']))}
+                        <div style="display:flex;align-items:center;gap:6px;font-size:13.5px;color:#1B2B3A;font-weight:700;margin-top:2px;">
+                            {lucide_svg("hospital", size=15, color="#1E3A52")} {html.escape(str(c_row['hospital_canonical']))}
                         </div>
                     </div>
                     <div style="font-size:12px;line-height:1.6;color:#1B2B3A;">
@@ -626,60 +841,241 @@ def render_hospital_routes_map(
                 )
             elif not filtered_df.empty:
                 st.markdown(
-                    "<div style='background:#F4F7F9;border:1px dashed #E6EBEF;border-radius:12px;padding:14px;font-size:12px;color:#7C8B99;margin-bottom:12px;'>"
+                    "<div style='background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:12px;padding:14px;font-size:12px;color:#334155;line-height:1.45;margin-bottom:12px;'>"
                     "Choisissez une commune dans le panneau de gauche pour afficher son itinéraire détaillé (distance, durée, classe et hôpital)."
                     "</div>",
                     unsafe_allow_html=True,
                 )
                 worst = filtered_df.sort_values("temps_min", ascending=False).head(5)
                 st.markdown(
-                    "<div style='font-size:11px;font-weight:700;color:#7C8B99;text-transform:uppercase;margin-bottom:6px;'>Temps d'accès les plus longs (sélection)</div>",
+                    "<div style='font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:6px;'>Temps d'accès les plus longs (sélection)</div>",
                     unsafe_allow_html=True,
                 )
                 for _, row in worst.iterrows():
                     st.markdown(
                         f"<div style='background:#D9F5F3;border-left:3px solid #8BE3E0;border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:11.5px;'>"
                         f"<div style='font-weight:700;color:#1E3A52;'>{html.escape(str(row['name_fr']))} — {float(row['temps_min']):.1f} min</div>"
-                        f"<div style='color:#7C8B99;'>{float(row['distance_km']):.1f} km · {html.escape(str(row['hospital_canonical']))}</div>"
+                        f"<div style='color:#64748B;'>{float(row['distance_km']):.1f} km · {html.escape(str(row['hospital_canonical']))}</div>"
                         f"</div>",
+                        unsafe_allow_html=True,
+                    )
+
+                total_all = len(routes_df)
+                if total_all > 0:
+                    le_30 = int((routes_df["temps_min"] <= 30).sum())
+                    b_30_60 = int(((routes_df["temps_min"] > 30) & (routes_df["temps_min"] <= 60)).sum())
+                    gt_60 = int((routes_df["temps_min"] > 60).sum())
+                    tiers = [
+                        ("≤ 30 min (Urgence)", le_30, "#0D9488"),
+                        ("30–60 min (Modéré)", b_30_60, "#F59E0B"),
+                        ("> 60 min (Critique)", gt_60, "#DC2626"),
+                    ]
+                    bars_html = ""
+                    for label_txt, cnt, bar_col in tiers:
+                        pct = (cnt / total_all) * 100.0
+                        bars_html += (
+                            f"<div style='margin-bottom:7px;'>"
+                            f"<div style='display:flex;justify-content:space-between;font-size:11px;color:#334155;margin-bottom:3px;'>"
+                            f"<span>{label_txt}</span>"
+                            f"<span style='font-weight:700;color:#1E3A52;'>{cnt} ({pct:.1f}%)</span>"
+                            f"</div>"
+                            f"<div style='height:6px;background:#E2E8F0;border-radius:999px;overflow:hidden;'>"
+                            f"<div style='width:{pct:.1f}%;height:100%;background:{bar_col};border-radius:999px;'></div>"
+                            f"</div></div>"
+                        )
+                    st.markdown(
+                        f"<div style='margin-top:12px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;'>"
+                        f"<div style='font-size:11px;font-weight:700;color:#1E3A52;text-transform:uppercase;margin-bottom:8px;'>Répartition des délais ({total_all} communes)</div>"
+                        f"{bars_html}</div>",
                         unsafe_allow_html=True,
                     )
             else:
                 st.caption("Aucun itinéraire ne correspond aux filtres sélectionnés.")
 
-    # Tableau des itinéraires replié par défaut avec export CSV à l'intérieur
-    with st.expander("📋 Table des itinéraires routiers et export CSV", expanded=False):
-        display_cols = [
-            "commune_code",
-            "name_fr",
-            "province",
-            "milieu",
-            "population_2024",
-            "hospital_canonical",
-            "distance_km",
-            "temps_min",
-            "access_tier",
-        ]
-        col_names_fr = {
-            "commune_code": "Code HCP",
-            "name_fr": "Commune",
-            "province": "Province",
-            "milieu": "Milieu",
-            "population_2024": "Population 2024",
-            "hospital_canonical": "Hôpital destination",
-            "distance_km": "Distance (km)",
-            "temps_min": "Durée (min)",
-            "access_tier": "Classe d'accès",
-        }
-        available_cols = [c for c in display_cols if c in filtered_df.columns]
-        df_display = filtered_df[available_cols].rename(columns=col_names_fr)
-        st.dataframe(df_display, use_container_width=True, hide_index=True, height=280)
+    # Tableau des itinéraires stylisé (SaaS HTML/CSS) replié par défaut avec pagination et export CSV
+    with st.expander("Table des itinéraires routiers et export CSV", expanded=False):
+        st.markdown(
+            """
+            <style>
+            .hr-routes-table-wrap {
+                width: 100%;
+                max-height: 440px;
+                overflow: auto;
+                border: 1px solid #CBD5E1;
+                border-radius: 8px;
+                background: #FFFFFF;
+                box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+            }
+            .hr-routes-table {
+                width: 100%;
+                border-collapse: separate;
+                border-spacing: 0;
+                font-size: 12.5px;
+                color: #1E293B;
+            }
+            .hr-routes-table thead th {
+                background: #0D5C75;
+                color: #FFFFFF;
+                font-weight: 700;
+                text-align: left;
+                padding: 10px 12px;
+                border: 0;
+                white-space: nowrap;
+                position: sticky;
+                top: 0;
+                z-index: 2;
+            }
+            .hr-routes-table thead th:first-child {
+                border-top-left-radius: 8px;
+            }
+            .hr-routes-table thead th:last-child {
+                border-top-right-radius: 8px;
+            }
+            .hr-routes-table tbody td {
+                padding: 9px 12px;
+                border-bottom: 1px solid #E2E8F0;
+                vertical-align: middle;
+            }
+            .hr-routes-table tbody tr:nth-child(odd) {
+                background: #FFFFFF;
+            }
+            .hr-routes-table tbody tr:nth-child(even) {
+                background: #F8FAFC;
+            }
+            .hr-routes-table tbody tr:hover {
+                background: #F0FDFA;
+            }
+            .hr-pill {
+                display: inline-flex;
+                align-items: center;
+                padding: 3px 9px;
+                border-radius: 999px;
+                font-size: 11px;
+                font-weight: 700;
+                white-space: nowrap;
+            }
+            .hr-num {
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if filtered_df.empty:
+            st.info("Aucun itinéraire ne correspond aux filtres sélectionnés.")
+        else:
+            sorted_table_df = filtered_df.sort_values(
+                by=["temps_min", "name_fr"], ascending=[True, True]
+            ).reset_index(drop=True)
+            total_rows = len(sorted_table_df)
+            page_size = 25
+            total_pages = max(1, (total_rows + page_size - 1) // page_size)
+            cur_page = int(st.session_state.get("hr_routes_table_page", 1))
+            if cur_page < 1 or cur_page > total_pages:
+                cur_page = 1
+                st.session_state["hr_routes_table_page"] = 1
+
+            p_info, p_prev, p_next = st.columns([3.0, 0.9, 0.9], vertical_alignment="center")
+            start_idx = (cur_page - 1) * page_size
+            end_idx = min(start_idx + page_size, total_rows)
+            with p_info:
+                st.markdown(
+                    f"<div style='font-size:12.5px;color:#334155;font-weight:600;'>"
+                    f"Itinéraires <span style='color:#0D5C75;font-weight:800;'>{start_idx + 1}–{end_idx}</span> "
+                    f"sur <span style='color:#0D5C75;font-weight:800;'>{total_rows}</span> · "
+                    f"Page {cur_page} / {total_pages}</div>",
+                    unsafe_allow_html=True,
+                )
+            with p_prev:
+                if st.button(
+                    "◀ Page préc.",
+                    key="hr_table_prev",
+                    disabled=(cur_page <= 1),
+                    width="stretch",
+                ):
+                    st.session_state["hr_routes_table_page"] = cur_page - 1
+                    st.rerun()
+            with p_next:
+                if st.button(
+                    "Page suiv. ▶",
+                    key="hr_table_next",
+                    disabled=(cur_page >= total_pages),
+                    width="stretch",
+                ):
+                    st.session_state["hr_routes_table_page"] = cur_page + 1
+                    st.rerun()
+
+            page_df = sorted_table_df.iloc[start_idx:end_idx]
+            milieu_styles = {
+                "Urbain": ("#E0F2FE", "#0369A1"),
+                "Mixte": ("#D1FAE5", "#065F46"),
+                "Rural": ("#FEF3C7", "#B45309"),
+            }
+            rows_html: list[str] = []
+            for _, row in page_df.iterrows():
+                code_hcp = html.escape(str(row.get("commune_code") or "—"))
+                commune_name = html.escape(str(row.get("name_fr") or "—"))
+                province_name = html.escape(str(row.get("province") or "—"))
+                milieu_val = str(row.get("milieu") or "—")
+                m_bg, m_fg = milieu_styles.get(milieu_val, ("#F1F5F9", "#475569"))
+                pop_val = row.get("population_2024")
+                pop_str = f"{int(pop_val):,}".replace(",", " ") if pd.notna(pop_val) else "—"
+                hosp_name = html.escape(str(row.get("hospital_canonical") or row.get("hospital_name") or "—"))
+                dist_val = row.get("distance_km")
+                dist_str = f"{float(dist_val):.1f}" if pd.notna(dist_val) else "—"
+                temps_val = row.get("temps_min")
+                temps_str = f"{float(temps_val):.1f}" if pd.notna(temps_val) else "—"
+                if pd.isna(temps_val):
+                    tier_label, t_bg, t_fg = ("Indisponible", "#F1F5F9", "#64748B")
+                elif float(temps_val) <= 30.0:
+                    tier_label, t_bg, t_fg = ("≤ 30 min", "#D1FAE5", "#065F46")
+                elif float(temps_val) <= 60.0:
+                    tier_label, t_bg, t_fg = ("30 – 60 min", "#FEF3C7", "#B45309")
+                else:
+                    tier_label, t_bg, t_fg = ("> 60 min", "#FEE2E2", "#B91C1C")
+
+                rows_html.append(
+                    "<tr>"
+                    f"<td style='font-family:monospace;font-size:11.5px;color:#475569;white-space:nowrap;'>{code_hcp}</td>"
+                    f"<td style='font-weight:700;color:#0F172A;'>{commune_name}</td>"
+                    f"<td style='white-space:nowrap;'>{province_name}</td>"
+                    f"<td><span class='hr-pill' style='background:{m_bg};color:{m_fg};'>{html.escape(milieu_val)}</span></td>"
+                    f"<td class='hr-num'>{pop_str}</td>"
+                    f"<td>{hosp_name}</td>"
+                    f"<td class='hr-num'>{dist_str}</td>"
+                    f"<td class='hr-num' style='font-weight:700;color:#0D5C75;'>{temps_str}</td>"
+                    f"<td><span class='hr-pill' style='background:{t_bg};color:{t_fg};'>{html.escape(tier_label)}</span></td>"
+                    "</tr>"
+                )
+
+            table_html = (
+                "<div class='hr-routes-table-wrap'>"
+                "<table class='hr-routes-table'>"
+                "<thead><tr>"
+                "<th>Code HCP</th>"
+                "<th>Commune</th>"
+                "<th>Province</th>"
+                "<th>Milieu</th>"
+                "<th style='text-align:right;'>Population 2024</th>"
+                "<th>Hôpital destination</th>"
+                "<th style='text-align:right;'>Distance (km)</th>"
+                "<th style='text-align:right;'>Durée (min)</th>"
+                "<th>Classe d'accès</th>"
+                "</tr></thead>"
+                f"<tbody>{''.join(rows_html)}</tbody>"
+                "</table></div>"
+            )
+            st.markdown(table_html, unsafe_allow_html=True)
 
         dcol1, dcol2 = st.columns([1.2, 2.0], vertical_alignment="center")
         with dcol1:
             csv_data = filtered_df.to_csv(index=False, encoding="utf-8").encode("utf-8")
             st.download_button(
-                "📥 Exporter la sélection (CSV)",
+                "Exporter la sélection (CSV)",
+                icon=":material/download:",
                 data=csv_data,
                 file_name="itineraires_hospitaliers_tta.csv",
                 mime="text/csv",

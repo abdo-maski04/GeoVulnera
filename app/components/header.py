@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import functools
 import html
 from pathlib import Path
 
@@ -27,21 +29,34 @@ HEADER_TITLES = {
 LOGO_PATH = Path(__file__).resolve().parents[1] / "assets" / "geovulnera_tta_logo.png"
 
 
+@functools.lru_cache(maxsize=1)
+def _header_logo_data_uri() -> str:
+    if not LOGO_PATH.is_file():
+        return ""
+    return "data:image/png;base64," + base64.b64encode(LOGO_PATH.read_bytes()).decode("ascii")
+
+
 def _global_header(title: str) -> None:
     with st.container(key="tta-global-header"):
         menu_col, logo_col, region_col, page_col = st.columns(
-            [0.55, 1.3, 1.1, 1.1],
+            [0.24, 1.35, 1.15, 0.85],
             vertical_alignment="center",
+            gap="small",
         )
         with menu_col:
-            with st.popover("☰ Menu", help="Ouvrir le menu de navigation"):
-                st.markdown("### 📋 Navigation")
-                current_page = st.session_state.get("selected_page", "Overview Dashboard")
+            with st.popover(
+                " ",
+                help="Navigation rapide des 7 dashboards",
+            ):
+                st.markdown("##### Navigation")
+                current_page = st.session_state.get(
+                    "selected_page",
+                    "Overview Dashboard",
+                )
                 for key, label in DASHBOARDS:
-                    is_current = (current_page == key)
-                    btn_text = f"● {label}" if is_current else label
+                    is_current = current_page == key
                     if st.button(
-                        btn_text,
+                        label,
                         key=f"hdr_nav_{key}",
                         type="primary" if is_current else "secondary",
                         use_container_width=True,
@@ -59,18 +74,45 @@ def _global_header(title: str) -> None:
                     " style="
                         width: 100%;
                         padding: 7px 10px;
-                        background: #1E3A52;
+                        background: #0D5C75;
                         color: #FFFFFF;
                         border: none;
                         border-radius: 10px;
                         font-weight: 600;
                         cursor: pointer;
                         font-size: 12px;
-                    ">⮂ Volet latéral</button>
+                    ">Volet latéral</button>
                     """,
                     unsafe_allow_html=True,
                 )
-        logo_col.image(str(LOGO_PATH), width="stretch")
+        logo_uri = _header_logo_data_uri()
+        subview_label = "Vue Globale"
+        if title == "Carte des risques":
+            active_selector = st.session_state.get("geovulnera_active_map_selector")
+            subview_map = {
+                "Carte des risques globaux": "Vue Globale",
+                "Carte Sanitaire & Démographique": "Carte Sanitaire",
+                "Itinéraires vers les Hôpitaux": "Itinéraires Hôpitaux",
+                "Carte Météo & Vulnérabilité": "Météo & Vulnérabilité",
+            }
+            subview_label = subview_map.get(str(active_selector or ""), "Vue Globale")
+            breadcrumb_html = (
+                "<span>Accueil</span> <span>/</span> <span>Carte des Risques</span> "
+                f"<span>/</span> <strong>{html.escape(subview_label)}</strong>"
+            )
+        else:
+            breadcrumb_html = f"<span>Accueil</span> <span>/</span> <strong>{html.escape(title)}</strong>"
+        logo_img_html = (
+            f"<img src='{logo_uri}' alt='GeoVulnera TTA' "
+            "style='max-height:2.2rem;width:auto;object-fit:contain;display:block;'/>"
+            if logo_uri
+            else "<strong style='color:#0B2235;'>GeoVulnera TTA</strong>"
+        )
+        logo_col.markdown(
+            f"<div class='tta-header-brand-logo'>{logo_img_html}</div>"
+            f"<div class='tta-header-breadcrumb'>{breadcrumb_html}</div>",
+            unsafe_allow_html=True,
+        )
         territory = st.session_state.get("overview_territory", "Région TTA")
         risk_province = st.session_state.get(
             "risk_province_filter",
@@ -81,12 +123,15 @@ def _global_header(title: str) -> None:
         if territory == "Région TTA":
             territory = REGION_NAME
         region_col.markdown(
-            f"<div class='tta-global-header-region'>"
-            f"{html.escape(str(territory))}</div>",
+            "<div class='tta-global-header-region'>"
+            "<span class='tta-global-header-pill tta-global-header-pill-region'>"
+            f"{html.escape(str(territory))}</span></div>",
             unsafe_allow_html=True,
         )
         page_col.markdown(
-            f"<div class='tta-global-header-page'>{html.escape(title)}</div>",
+            "<div class='tta-global-header-page'>"
+            "<span class='tta-global-header-pill tta-global-header-pill-page'>"
+            f"{html.escape(title)}</span></div>",
             unsafe_allow_html=True,
         )
 

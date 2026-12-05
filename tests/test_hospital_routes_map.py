@@ -176,6 +176,52 @@ class HospitalRoutesMapV2Tests(unittest.TestCase):
         self.assertIsNotNone(aux["isochrones"])
         self.assertEqual(len(aux["isochrones"]["features"]), 4)
 
+    def test_threshold_isochrones_bands_and_leaflet_enhancements(self):
+        """Vérifie les 5 paliers isochrones exacts (ordre inversé), le plein écran et les tuiles Voyager."""
+        from app.pages.hospital_routes_map import _build_threshold_isochrones_geojson
+        from app.pages.leaflet_sig_builder import generate_leaflet_sig_html
+
+        iso = _build_threshold_isochrones_geojson(self.routes_df, self.communes_gj)
+        features = iso.get("features", [])
+        self.assertEqual(len(features), 5)
+        expected = [
+            ("gt60", "#DC2626", 0.45),
+            ("45_60", "#EA580C", 0.50),
+            ("30_45", "#F59E0B", 0.50),
+            ("15_30", "#14B8A6", 0.50),
+            ("le15", "#059669", 0.55),
+        ]
+        observed = [
+            (
+                f["properties"]["band_key"],
+                f["properties"]["color"],
+                f["properties"]["fill_opacity"],
+            )
+            for f in features
+        ]
+        self.assertEqual(observed, expected)
+        self.assertEqual(
+            sum(f["properties"]["nb_communes_couvertes"] for f in features),
+            146,
+        )
+
+        html_out = generate_leaflet_sig_html(
+            routes_geojson={"type": "FeatureCollection", "features": []},
+            hospitals_geojson={"type": "FeatureCollection", "features": []},
+            communes_geojson=self.communes_gj,
+            hydro_rivers_geojson={"type": "FeatureCollection", "features": []},
+            hydro_basins_geojson={"type": "FeatureCollection", "features": []},
+            hazards_geojson={"type": "FeatureCollection", "features": []},
+            isochrones_geojson=iso,
+            terrain_bounds=[-6.2923, 34.4560, -3.7540, 35.9730],
+            active_layers={"isochrones": True, "terrain": True},
+            embedded_mode=True,
+        )
+        self.assertIn("leaflet-fullscreen-btn", html_out)
+        self.assertIn("rastertiles/voyager", html_out)
+        self.assertIn("isochronesPane", html_out)
+        self.assertIn("overflow: visible", html_out)
+
     def test_geospatial_metadata_catalog(self):
         """Vérifie l'existence et la conformité du catalogue de métadonnées géospatiales."""
         from pathlib import Path

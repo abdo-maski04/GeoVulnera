@@ -13,7 +13,10 @@ except ImportError:
 @dataclass(frozen=True)
 class Theme:
     navy: str = WELLNEST_PALETTE["navy"]
+    navy_deep: str = WELLNEST_PALETTE["navy_deep"]
     navy_dark: str = WELLNEST_PALETTE["navy_soft"]
+    teal_primary: str = WELLNEST_PALETTE["teal_primary"]
+    emerald_accent: str = WELLNEST_PALETTE["emerald_accent"]
     blue: str = "#2878B5"
     turquoise: str = WELLNEST_PALETTE["aqua_deep"]
     aqua: str = WELLNEST_PALETTE["aqua"]

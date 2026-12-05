@@ -8,6 +8,8 @@ from typing import Any
 
 import streamlit as st
 
+from components.icons import icon_tile
+
 
 def table_card(
     title: str,
@@ -18,11 +20,12 @@ def table_card(
     action_callback: Callable[[], None] | None = None,
 ) -> None:
     with st.container(border=True):
+        tile_html = icon_tile("table", tone="blue", size=17, tile_size=30, radius=10)
         if action_label:
             col_t, col_a = st.columns([3, 1], vertical_alignment="center")
             col_t.markdown(
-                f"<div class='tta-card-title' style='display:flex; align-items:center; gap:8px;'>"
-                f"<span style='opacity:0.7;'>▦</span> {html.escape(title)}</div>",
+                f"<div class='tta-card-title' style='display:flex; align-items:center; gap:9px;'>"
+                f"{tile_html}<span>{html.escape(title)}</span></div>",
                 unsafe_allow_html=True,
             )
             if action_callback:

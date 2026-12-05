@@ -52,7 +52,7 @@ class AppComponentTests(unittest.TestCase):
             "Rural": WELLNEST_PALETTE["aqua"],
             "Non assigné": "#94A3B8",
         })
-        self.assertIn("#EAEEF1", APP_CSS)
+        self.assertIn("#FAFBFC", APP_CSS)
         self.assertIn("#1E3A52", APP_CSS)
         self.assertIn("#8BE3E0", APP_CSS)
         self.assertIn("#D9F5F3", APP_CSS)

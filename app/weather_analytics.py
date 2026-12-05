@@ -20,7 +20,7 @@ import plotly.graph_objects as go
 from shapely.geometry import shape
 from weather_data_loader import (
     HEAT_DISCRETE_COLORS,
-    RAIN_DISCRETE_COLORS,
+    RAIN_CONTINUOUS_PALETTE,
     RAIN_RISK_PALETTE,
     RISK_SCORE_COLORS,
     TEMP_WIND_PALETTE,
@@ -29,9 +29,9 @@ from weather_data_loader import (
 from wellnest_theme import WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 ANALYSIS_MODES: tuple[tuple[str, str], ...] = (
-    ("operational", "🎯 Vue Opérationnelle"),
-    ("analytical", "📊 Vue Analytique"),
-    ("detailed", "📋 Vue Détaillée"),
+    ("operational", "Vue Opérationnelle"),
+    ("analytical", "Vue Analytique"),
+    ("detailed", "Vue Détaillée"),
 )
 ANALYSIS_MODE_KEYS = {label: key for key, label in ANALYSIS_MODES}
 ANALYSIS_MODE_LABELS = {key: label for key, label in ANALYSIS_MODES}
@@ -47,8 +47,8 @@ RISK_LEVEL_LABELS: dict[str, str] = {
 RISK_LEVEL_COLORS: dict[str, str] = {
     "rouge": "#DC2626",
     "orange": "#F97316",
-    "jaune": "#FACC15",
-    "vert": "#22C55E",
+    "jaune": "#F59E0B",
+    "vert": "#10B981",
 }
 
 RAIN_CLASS_ORDER: tuple[str, ...] = (
@@ -872,8 +872,8 @@ def build_weather_timeseries_figure(dataset: dict[str, Any]) -> go.Figure | None
                 x=dates,
                 y=avg_rain,
                 name="Pluie moyenne (mm)",
-                marker_color=RAIN_RISK_PALETTE[1],
-                opacity=0.82,
+                marker_color=RAIN_CONTINUOUS_PALETTE[2],
+                opacity=0.85,
             )
         )
     if any(v is not None for v in avg_tmax):
@@ -883,8 +883,8 @@ def build_weather_timeseries_figure(dataset: dict[str, Any]) -> go.Figure | None
                 y=avg_tmax,
                 name="Tmax moyenne (°C)",
                 mode="lines+markers",
-                line={"color": TEMP_WIND_PALETTE[3], "width": 2.5},
-                marker={"size": 7, "color": TEMP_WIND_PALETTE[3]},
+                line={"color": TEMP_WIND_PALETTE[2], "width": 2.5},
+                marker={"size": 7, "color": TEMP_WIND_PALETTE[2]},
                 yaxis="y2",
             )
         )
@@ -910,11 +910,11 @@ def build_rain_and_temp_distribution_figures(
     fig_rain = None
     if rain_dist:
         rain_colors = {
-            "Sec (0 mm)": RAIN_DISCRETE_COLORS[0],
-            "Faible (>0–5 mm)": RAIN_RISK_PALETTE[1],
-            "Modérée (5–15 mm)": RAIN_DISCRETE_COLORS[2],
-            "Forte (15–30 mm)": RAIN_DISCRETE_COLORS[3],
-            "Extrême (>30 mm)": "#991B1B",
+            "Sec (0 mm)": RAIN_CONTINUOUS_PALETTE[0],
+            "Faible (>0–5 mm)": RAIN_CONTINUOUS_PALETTE[1],
+            "Modérée (5–15 mm)": RAIN_CONTINUOUS_PALETTE[2],
+            "Forte (15–30 mm)": RAIN_CONTINUOUS_PALETTE[3],
+            "Extrême (>30 mm)": "#172554",
             "Indisponible": UNAVAILABLE_COLOR,
         }
         fig_rain = _styled_plotly_fig("Distribution des communes par classe de pluie", height=255)
@@ -934,10 +934,10 @@ def build_rain_and_temp_distribution_figures(
     if temp_dist:
         temp_colors = {
             "Frais (<15 °C)": TEMP_WIND_PALETTE[0],
-            "Doux (15–25 °C)": TEMP_WIND_PALETTE[1],
+            "Doux (15–25 °C)": "#FDE68A",
             "Chaud (25–32 °C)": HEAT_DISCRETE_COLORS[1],
             "Très chaud (32–38 °C)": HEAT_DISCRETE_COLORS[2],
-            "Caniculaire (>38 °C)": TEMP_WIND_PALETTE[3],
+            "Caniculaire (>38 °C)": HEAT_DISCRETE_COLORS[3],
             "Indisponible": UNAVAILABLE_COLOR,
         }
         fig_temp = _styled_plotly_fig("Distribution des communes par classe de Tmax", height=255)
@@ -1154,7 +1154,7 @@ def build_commune_comparison_figure(comp_df: pd.DataFrame) -> go.Figure | None:
                 name="Pluie (mm)",
                 x=names,
                 y=comp_df["precip_mm"].tolist(),
-                marker_color=RAIN_RISK_PALETTE[1],
+                marker_color=RAIN_CONTINUOUS_PALETTE[2],
             )
         )
     if comp_df["tmax_c"].notna().any():
@@ -1172,7 +1172,7 @@ def build_commune_comparison_figure(comp_df: pd.DataFrame) -> go.Figure | None:
                 name="Score (0–9)",
                 x=names,
                 y=[v if st_v == "DATA_AVAILABLE" else None for v, st_v in zip(comp_df["score"], comp_df["data_status"], strict=False)],
-                marker_color="#0F172A",
+                marker_color="#0B2235",
             )
         )
     fig.update_layout(barmode="group")

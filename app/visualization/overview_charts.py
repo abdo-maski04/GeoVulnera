@@ -310,15 +310,17 @@ def population_top_bottom(
     ))
     fig.update_layout(
         xaxis_title="Habitants",
-        margin={"l": 118, "r": 42, "t": 42, "b": 32},
+        margin={"l": 12, "r": 62, "t": 24, "b": 34},
     )
-    if bottom:
-        fig.update_yaxes(
-            categoryorder="array",
-            categoryarray=[row["name_fr"] for row in ordered],
-            autorange="reversed",
-        )
-    return apply_layout(fig, title)
+    fig = apply_layout(fig, title)
+    fig.update_layout(margin={"l": 12, "r": 62, "t": 24, "b": 34})
+    fig.update_yaxes(
+        categoryorder="array",
+        categoryarray=[row["name_fr"] for row in ordered],
+        autorange="reversed",
+        automargin=True,
+    )
+    return fig
 
 
 def facilities_by_type(facilities: Iterable[dict[str, Any]]) -> go.Figure:
@@ -351,24 +353,31 @@ def facilities_by_type(facilities: Iterable[dict[str, Any]]) -> go.Figure:
         },
         textinfo="none",
         hovertemplate="%{label}: %{value} établissements OSM<extra></extra>",
+        domain={"x": [0.0, 0.68], "y": [0.0, 1.0]},
     ))
     fig.update_layout(
         title={"text": "Établissements OSM par type", "x": 0.02, "font": {"size": 13}},
         height=CHART_HEIGHT,
-        margin={"l": 4, "r": 4, "t": 42, "b": 8},
+        margin={"l": 6, "r": 6, "t": 22, "b": 10},
         paper_bgcolor=THEME.surface,
         font={"family": WELLNEST_FONT_STACK, "color": THEME.text},
         showlegend=True,
         legend={
             "orientation": "v",
-            "x": 0.7,
+            "x": 0.72,
             "y": 0.5,
+            "xanchor": "left",
+            "yanchor": "middle",
             "font": {"size": 9, "color": THEME.text_muted},
         },
         annotations=[{
-            "text": f"{len(rows)}<br><span style='font-size:9px'>Total OSM</span>",
+            "text": f"<b>{len(rows)}</b><br><span style='font-size:9px;color:{THEME.text_muted}'>Total OSM</span>",
             "x": 0.34,
             "y": 0.5,
+            "xref": "paper",
+            "yref": "paper",
+            "xanchor": "center",
+            "yanchor": "middle",
             "showarrow": False,
             "font": {"size": 14, "color": THEME.navy, "weight": 700},
         }],
