@@ -11,6 +11,7 @@ import streamlit as st
 from components.chart_card import chart_card
 from components.filter_panel import multiselect_filter
 from components.header import page_header
+from components.icons import icon_tile
 from components.kpi_card import kpi_row
 from components.sidebar import DASHBOARDS, NAVIGATION_ICONS
 from components.source_info import source_info
@@ -23,7 +24,6 @@ from map_utils import (
     build_facility_layer,
     build_legend,
     build_unassigned_facility_layer,
-    get_initial_map,
     render_map,
 )
 from visualization.overview_charts import (
@@ -175,7 +175,41 @@ def _build_map(
 ):
     import folium
 
-    folium_map = get_initial_map()
+    folium_map = folium.Map(
+        location=[35.20, -5.45],
+        zoom_start=8,
+        tiles=None,
+    )
+    folium.TileLayer(
+        tiles=(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/"
+            "Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        ),
+        name="Clair Professionnel",
+        attr="Tiles &copy; Esri",
+        max_zoom=16,
+        control=True,
+        show=True,
+    ).add_to(folium_map)
+    folium.TileLayer(
+        tiles="https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        name="OpenStreetMap",
+        attr="&copy; OpenStreetMap contributors",
+        max_zoom=19,
+        control=True,
+        show=False,
+    ).add_to(folium_map)
+    folium.TileLayer(
+        tiles=(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/"
+            "World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        ),
+        name="Satellite",
+        attr="Tiles &copy; Esri",
+        max_zoom=19,
+        control=True,
+        show=False,
+    ).add_to(folium_map)
     associated = [
         row for row in facilities
         if row.get("commune_code") is not None
@@ -215,6 +249,18 @@ def _build_map(
         max_zoom=10,
     )
     return folium_map
+
+
+@st.cache_data(show_spinner=False)
+def _cached_overview_map_html(
+    _communes: list[dict],
+    _geojson: dict,
+    _facilities: list[dict],
+    show_unassigned: bool,
+    cache_key: tuple,
+) -> str:
+    del cache_key
+    return _build_map(_communes, _geojson, _facilities, show_unassigned).get_root().render()
 
 
 @st.dialog("Carte régionale des communes", width="large")
@@ -318,7 +364,7 @@ def render_overview(
             )
         export_slot = export_col.empty()
         notice_col.markdown(
-            "<div class='tta-overview-notification' title='Notifications'>🔔</div>",
+            f"<div class='tta-overview-notification' title='Alertes'>{icon_tile('bell', tone='blue', size=17, tile_size=34, radius=10)}</div>",
             unsafe_allow_html=True,
         )
         user_col.markdown(
@@ -439,49 +485,49 @@ def render_overview(
             "value": f"{len(filtered):,}".replace(",", " "),
             "description": communes_description,
             "source": "",
-            "icon": "👥",
+            "icon": "users",
         },
         {
             "label": f"Population totale ({population_year or '—'})",
             "value": _format_number(population_total),
             "description": population_description,
             "source": "",
-            "icon": "👥",
+            "icon": "users",
         },
         {
             "label": "Établissements OSM",
             "value": f"{len(shown_facilities):,}".replace(",", " "),
             "description": facility_description,
             "source": "",
-            "icon": "🏥",
+            "icon": "hospital",
         },
         {
             "label": "Provinces / Préfectures",
             "value": len({row["province"] for row in filtered}),
             "description": "Région TTA",
             "source": "",
-            "icon": "📍",
+            "icon": "map-pin",
         },
         {
             "label": "Urbaines",
             "value": milieu_counts["Urbain"],
             "description": "Communes",
             "source": "",
-            "icon": "🏙️",
+            "icon": "building-2",
         },
         {
             "label": "Mixtes",
             "value": milieu_counts["Mixte"],
             "description": "Communes",
             "source": "",
-            "icon": "🏘️",
+            "icon": "map",
         },
         {
             "label": "Rurales",
             "value": milieu_counts["Rural"],
             "description": "Communes",
             "source": "",
-            "icon": "🏡",
+            "icon": "trees",
         },
     ], columns=7)
 
@@ -527,7 +573,7 @@ def render_overview(
             f"{evolution_period}</div>",
             unsafe_allow_html=True,
         )
-        evolution_chart, evolution_summary = st.columns([2.2, 1], gap="small")
+        evolution_chart, evolution_summary = st.columns([1.65, 1], gap="small")
         with evolution_chart:
             figure = demographic_evolution(filtered)
             st.plotly_chart(
@@ -537,18 +583,36 @@ def render_overview(
             )
         with evolution_summary:
             with st.container(border=True):
-                st.caption("Population la plus récente")
-                st.markdown(f"**{_format_number(latest_population)}**")
-                st.caption(
-                    str(latest_filtered_year) if latest_filtered_year is not None
-                    else "Année non disponible"
+                pop_title = (
+                    f"Population {latest_filtered_year}"
+                    if latest_filtered_year is not None
+                    else "Population récente"
+                )
+                evol_title = (
+                    f"Évolution {previous_filtered_year}–{latest_filtered_year}"
+                    if previous_filtered_year is not None
+                    and latest_filtered_year is not None
+                    else "Évolution"
                 )
                 growth_label = (
                     f"{growth:+.1f}%" if growth is not None else "Non disponible"
                 )
+                growth_badge = (
+                    f"<span class='tta-kpi-badge-green'>{growth_label}</span>"
+                    if growth is not None
+                    else f"<span class='wellnest-badge'>{growth_label}</span>"
+                )
                 st.markdown(
-                    "<div class='tta-evolution-label'>Évolution</div>"
-                    f"<div class='tta-evolution-value'>{growth_label}</div>",
+                    "<div class='tta-evolution-summary-card'>"
+                    "<div>"
+                    f"<div class='tta-evolution-metric-label'>{pop_title}</div>"
+                    f"<div class='tta-evolution-metric-value'>{_format_number(latest_population)}</div>"
+                    "</div>"
+                    "<div>"
+                    f"<div class='tta-evolution-metric-label'>{evol_title}</div>"
+                    f"<div>{growth_badge}</div>"
+                    "</div>"
+                    "</div>",
                     unsafe_allow_html=True,
                 )
     with chart_columns[1]:
@@ -616,29 +680,33 @@ def render_overview(
             unsafe_allow_html=True,
         )
         map_button_clicked = button_col.button(
-            "⛶ Agrandir",
+            "Agrandir",
+            icon=":material/open_in_full:",
             key="overview_expand_map",
             use_container_width=True,
             help="Ouvrir la carte dans une fenêtre de grande taille",
         )
-        render_map(
-            _build_map(
-                filtered,
-                filtered_geojson,
-                shown_facilities,
-                show_unassigned=not territorial_filter_active,
+        import streamlit.components.v1 as components
+
+        map_html = _cached_overview_map_html(
+            filtered,
+            filtered_geojson,
+            shown_facilities,
+            not territorial_filter_active,
+            (
+                tuple(sorted(filtered_codes)),
+                len(shown_facilities),
+                not territorial_filter_active,
             ),
-            height=295,
-            key="overview-main-map",
-            returned_objects=[],
         )
+        components.html(map_html, height=295, scrolling=False)
 
     bottom_left_col, bottom_right_col = st.columns([1.8, 1.2], gap="small")
     with bottom_left_col:
         table_card(
             "Tableau de synthèse par province",
             formatted_rows,
-            height=230,
+            height=None,
             action_label="Voir tout le tableau →",
             action_callback=_navigate_to_ranking,
         )

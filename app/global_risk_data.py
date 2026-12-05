@@ -95,6 +95,13 @@ def compute_access_class_from_minutes(temps_min: float | None) -> int | None:
     return 3
 
 
+def _static_cache(fn):
+    if st is not None and hasattr(st, "cache_data"):
+        return st.cache_data(show_spinner=False)(fn)
+    return fn
+
+
+@_static_cache
 def load_v2_travel_lookup() -> dict[str, dict[str, Any]]:
     """Charge la table v2 des temps de trajet & hôpitaux de référence par `commune_code`."""
     csv_path = V2_TRAVEL_CSV if V2_TRAVEL_CSV.is_file() else V1_TRAVEL_CSV
@@ -120,6 +127,7 @@ def load_v2_travel_lookup() -> dict[str, dict[str, Any]]:
     return lookup
 
 
+@_static_cache
 def load_static_gis_overlays() -> dict[str, Any]:
     """Charge relief MNT, hydrographie et zones d'aléas ABHL sans échec bloquant."""
     terrain_bounds = [-6.2923, 34.4560, -3.7540, 35.9730]
@@ -130,6 +138,24 @@ def load_static_gis_overlays() -> dict[str, Any]:
                 terrain_bounds = meta["bounds"]
         except (OSError, json.JSONDecodeError):
             pass
+
+    terrain_png_b64 = None
+    terrain_path = str(TERRAIN_PNG) if TERRAIN_PNG.is_file() else None
+    if TERRAIN_PNG.is_file():
+        try:
+            try:
+                from app.data_loader import get_clipped_hillshade_b64
+            except ModuleNotFoundError:
+                from data_loader import get_clipped_hillshade_b64
+
+            terrain_png_b64 = get_clipped_hillshade_b64(TERRAIN_PNG, terrain_bounds) or None
+        except Exception:
+            import base64
+
+            try:
+                terrain_png_b64 = "data:image/png;base64," + base64.b64encode(TERRAIN_PNG.read_bytes()).decode("ascii")
+            except OSError:
+                terrain_png_b64 = None
 
     hydro_rivers = None
     if HYDRO_RIVERS_GEOJSON.is_file():
@@ -146,7 +172,8 @@ def load_static_gis_overlays() -> dict[str, Any]:
             hazards = None
 
     return {
-        "terrain_png": str(TERRAIN_PNG) if TERRAIN_PNG.is_file() else None,
+        "terrain_png": terrain_path,
+        "terrain_png_b64": terrain_png_b64,
         "terrain_bounds": terrain_bounds,
         "hydro_rivers": hydro_rivers,
         "hazards": hazards,
@@ -177,13 +204,25 @@ def query_postgres_global_risk() -> dict[str, Any]:
 
     try:
         with get_connection() as conn, conn.cursor() as cur:
-            # 1. Statistiques de présence et période sur les 4 tables
-            for tbl in ("risk_daily", "forecast_daily", "thresholds", "weather_daily"):
-                cur.execute(f"SELECT COUNT(*) FROM weather.{tbl}")  # noqa: S608
-                summary["table_counts"][tbl] = int(cur.fetchone()[0])
-
-            cur.execute("SELECT MIN(date), MAX(date) FROM weather.weather_daily")
-            min_d, max_d = cur.fetchone()
+            # 1. Statistiques de présence et période sur les 4 tables en une seule requête
+            cur.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM weather.risk_daily),
+                    (SELECT COUNT(*) FROM weather.forecast_daily),
+                    (SELECT COUNT(*) FROM weather.thresholds),
+                    (SELECT COUNT(*) FROM weather.weather_daily),
+                    (SELECT MIN(date) FROM weather.weather_daily),
+                    (SELECT MAX(date) FROM weather.weather_daily)
+                """
+            )
+            c_risk, c_fc, c_thr, c_wd, min_d, max_d = cur.fetchone()
+            summary["table_counts"] = {
+                "risk_daily": int(c_risk),
+                "forecast_daily": int(c_fc),
+                "thresholds": int(c_thr),
+                "weather_daily": int(c_wd),
+            }
             if min_d is not None and max_d is not None:
                 summary["archive_period"] = f"{min_d.isoformat()} → {max_d.isoformat()}"
 

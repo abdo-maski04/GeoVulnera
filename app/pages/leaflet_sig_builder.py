@@ -1,11 +1,37 @@
 """Générateur de l'application SIG Web Leaflet Pro pour la Carte 3 de GeoVulnera TTA."""
 
 import base64
+import functools
 import json
 from pathlib import Path
 
+try:
+    from components.icons import lucide_svg
+except ImportError:
+    from app.components.icons import lucide_svg
+
 ROOT = Path(__file__).resolve().parents[2]
 HILLSHADE_PNG = ROOT / "data" / "processed" / "terrain" / "tta_hillshade_display.png"
+
+
+@functools.lru_cache(maxsize=2)
+def _cached_hillshade_b64(bounds: tuple[float, float, float, float] | None = None) -> str:
+    if not HILLSHADE_PNG.exists():
+        return ""
+    resolved_bounds = bounds or (-6.292294311523437, 34.45599078168922, -3.75401611328125, 35.97297639918852)
+    try:
+        try:
+            from app.data_loader import get_clipped_hillshade_b64
+        except (ImportError, ModuleNotFoundError):
+            from data_loader import get_clipped_hillshade_b64
+
+        return get_clipped_hillshade_b64(HILLSHADE_PNG, resolved_bounds)
+    except Exception:
+        try:
+            return "data:image/png;base64," + base64.b64encode(HILLSHADE_PNG.read_bytes()).decode("ascii")
+        except Exception:
+            return ""
+
 
 def generate_leaflet_sig_html(
     routes_geojson: dict,
@@ -20,6 +46,7 @@ def generate_leaflet_sig_html(
     active_layers: dict[str, bool] | None = None,
     selected_commune_code: str | None = None,
     embedded_mode: bool = False,
+    terrain_png_b64: str | None = None,
 ) -> str:
     """Génère le code HTML/CSS/JavaScript autonome pour la carte SIG professionnelle."""
 
@@ -38,53 +65,60 @@ def generate_leaflet_sig_html(
             if k in layer_flags:
                 layer_flags[k] = bool(v)
 
-    # Serialisation propre JSON pour injection dans le JS
-    s_routes = json.dumps(routes_geojson)
-    s_hospitals = json.dumps(hospitals_geojson)
-    s_communes = json.dumps(communes_geojson)
-    s_rivers = json.dumps(hydro_rivers_geojson)
-    s_basins = json.dumps(hydro_basins_geojson)
-    s_hazards = json.dumps(hazards_geojson)
-    s_isochrones = json.dumps(isochrones_geojson)
-    s_bounds = json.dumps(terrain_bounds)
-    s_active_layers = json.dumps(layer_flags)
+    # Serialisation compacte JSON pour injection dans le JS
+    s_routes = json.dumps(routes_geojson, separators=(",", ":"))
+    s_hospitals = json.dumps(hospitals_geojson, separators=(",", ":"))
+    s_communes = json.dumps(communes_geojson, separators=(",", ":"))
+    s_rivers = json.dumps(hydro_rivers_geojson, separators=(",", ":"))
+    s_basins = json.dumps(hydro_basins_geojson, separators=(",", ":"))
+    s_hazards = json.dumps(hazards_geojson, separators=(",", ":"))
+    s_isochrones = json.dumps(isochrones_geojson, separators=(",", ":"))
+    s_bounds = json.dumps(terrain_bounds, separators=(",", ":"))
+    s_active_layers = json.dumps(layer_flags, separators=(",", ":"))
     s_selected_code = json.dumps(selected_commune_code or "")
     s_embedded = json.dumps(bool(embedded_mode))
 
-    # Conversion de l'image de relief en base64 pour affichage offline direct et fiable dans l'iframe
-    hillshade_b64 = ""
-    if HILLSHADE_PNG.exists():
-        try:
-            with open(HILLSHADE_PNG, "rb") as f:
-                hillshade_b64 = "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
-        except Exception:
-            hillshade_b64 = ""
+    # Injection du relief uniquement lorsque la couche MNT est activée (avec cache en mémoire)
+    bounds_tuple = (
+        tuple(float(v) for v in terrain_bounds)
+        if terrain_bounds and len(terrain_bounds) == 4
+        else None
+    )
+    hillshade_b64 = (
+        (terrain_png_b64 or _cached_hillshade_b64(bounds_tuple))
+        if layer_flags["terrain"]
+        else ""
+    )
     s_hillshade = json.dumps(hillshade_b64)
 
+    legend_icon = lucide_svg("layers", size=14, color="#1E3A52")
     panel_block = (
         '<div id="floating-dynamic-legend">'
-        '<div class="legend-head-pill">Légende des couches actives</div>'
+        '<div class="legend-head-pill">'
+        f'<span class="legend-head-title">{legend_icon}<span>Légende</span></span>'
+        '<button id="legend-collapse-btn" type="button" onclick="toggleLegendCollapse()" title="Réduire ou développer la légende">−</button>'
+        '</div>'
         '<div id="legend-content"></div>'
         '</div>'
         if embedded_mode
         else """
         <!-- Bouton réouverture du panneau si replié -->
         <button id="panel-toggle-btn" style="display:none;" onclick="togglePanel(true)">
-            <span>🧭</span> Panneau SIG
+            Panneau SIG
         </button>
 
         <!-- Panneau flottant vertical droit -->
         <div id="sig-panel">
             <div class="panel-header">
-                <h3><span>🗺️</span> Exploration SIG TTA</h3>
-                <button class="panel-close-btn" onclick="togglePanel(false)" title="Replier le panneau">✕</button>
+                <h3>Exploration SIG TTA</h3>
+                <button class="panel-close-btn" onclick="togglePanel(false)" title="Replier le panneau">×</button>
             </div>
             <div class="panel-body">
 
                 <!-- Section A : Filtres Géographiques -->
                 <div class="sig-accordion">
                     <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🔍 A. Filtres Géographiques</span>
+                        <span>A. Filtres Géographiques</span>
                         <span class="acc-arrow">▼</span>
                     </button>
                     <div class="sig-acc-content">
@@ -131,40 +165,40 @@ def generate_leaflet_sig_html(
                 <!-- Section B : Couches Cartographiques -->
                 <div class="sig-accordion">
                     <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🗂️ B. Couches Cartographiques</span>
+                        <span>B. Couches Cartographiques</span>
                         <span class="acc-arrow">▼</span>
                     </button>
                     <div class="sig-acc-content">
                         <div class="layer-switch">
-                            <span class="layer-switch-label">🛣️ Itinéraires routiers</span>
+                            <span class="layer-switch-label">Itinéraires routiers</span>
                             <input type="checkbox" id="chk-routes" class="toggle-chk" checked onchange="toggleLayer('routes')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">🗺️ Limites communales</span>
+                            <span class="layer-switch-label">Limites communales</span>
                             <input type="checkbox" id="chk-communes" class="toggle-chk" checked onchange="toggleLayer('communes')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">🏥 Hôpitaux publics (SVG)</span>
+                            <span class="layer-switch-label">Hôpitaux publics (SVG)</span>
                             <input type="checkbox" id="chk-hospitals" class="toggle-chk" checked onchange="toggleLayer('hospitals')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">📍 Chefs-lieux communaux</span>
+                            <span class="layer-switch-label">Chefs-lieux communaux</span>
                             <input type="checkbox" id="chk-origins" class="toggle-chk" onchange="toggleLayer('origins')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">🏔️ Relief & Ombrage (MNT)</span>
+                            <span class="layer-switch-label">Relief & Ombrage (MNT)</span>
                             <input type="checkbox" id="chk-terrain" class="toggle-chk" onchange="toggleLayer('terrain')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">🌊 Réseau hydrographique & Oueds</span>
+                            <span class="layer-switch-label">Réseau hydrographique & Oueds</span>
                             <input type="checkbox" id="chk-hydro" class="toggle-chk" checked onchange="toggleLayer('hydro')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">⚠️ Contraintes morpho-topographiques</span>
+                            <span class="layer-switch-label">Contraintes morpho-topographiques</span>
                             <input type="checkbox" id="chk-hazards" class="toggle-chk" onchange="toggleLayer('hazards')" />
                         </div>
                         <div class="layer-switch">
-                            <span class="layer-switch-label">⏱️ Zones estimées d'accessibilité</span>
+                            <span class="layer-switch-label">Zones estimées d'accessibilité</span>
                             <input type="checkbox" id="chk-isochrones" class="toggle-chk" onchange="toggleLayer('isochrones')" />
                         </div>
                     </div>
@@ -173,7 +207,7 @@ def generate_leaflet_sig_html(
                 <!-- Section C : Légende Cartographique Dynamique -->
                 <div class="sig-accordion">
                     <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🎨 C. Légende Dynamique</span>
+                        <span>C. Légende Dynamique</span>
                         <span class="acc-arrow">▼</span>
                     </button>
                     <div class="sig-acc-content" id="legend-content"></div>
@@ -182,7 +216,7 @@ def generate_leaflet_sig_html(
                 <!-- Section D : Fond Cartographique -->
                 <div class="sig-accordion">
                     <button class="sig-acc-btn" onclick="toggleAcc(this)">
-                        <span>🌐 D. Fond Cartographique</span>
+                        <span>D. Fond Cartographique</span>
                         <span class="acc-arrow">▼</span>
                     </button>
                     <div class="sig-acc-content">
@@ -423,29 +457,104 @@ def generate_leaflet_sig_html(
             color: #334155;
         }}
         .map-ctrl-btn:hover {{ background: #f8fafc; color: #0284c7; }}
+        .map-fullscreen-btn {{
+            background: rgba(255, 255, 255, 0.96);
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 6px 11px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #0D5C75;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }}
+        .map-fullscreen-btn:hover {{ background: #f1f5f9; border-color: #0D5C75; }}
+        #map-container.pseudo-fullscreen {{
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            min-height: 100vh !important;
+            z-index: 99999 !important;
+        }}
         #floating-dynamic-legend {{
             position: absolute;
             bottom: 14px;
             left: 14px;
             z-index: 980;
             background: rgba(255, 255, 255, 0.96);
-            border: 1px solid #E6EBEF;
-            border-radius: 14px;
-            padding: 10px 13px;
-            max-width: 280px;
-            max-height: 250px;
-            overflow-y: auto;
-            box-shadow: 0 8px 22px rgba(30, 58, 82, 0.14);
+            backdrop-filter: blur(6px);
+            border: 1px solid #E2E8F0;
+            border-radius: 10px;
+            padding: 12px 14px 14px;
+            min-width: 280px;
+            max-width: 470px;
+            height: auto;
+            max-height: none;
+            overflow: visible;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10);
             font-size: 11px;
             color: #1B2B3A;
         }}
         .legend-head-pill {{
-            font-size: 11px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: 11.5px;
             font-weight: 700;
             color: #1E3A52;
-            border-bottom: 1px solid #E6EBEF;
+            border-bottom: 1px solid #E2E8F0;
             padding-bottom: 5px;
             margin-bottom: 6px;
+        }}
+        .legend-head-title {{
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }}
+        #legend-collapse-btn {{
+            width: 22px;
+            height: 20px;
+            border: 1px solid #CBD5E1;
+            border-radius: 6px;
+            background: #F8FAFC;
+            color: #1E3A52;
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+        }}
+        #legend-collapse-btn:hover {{
+            background: #E2E8F0;
+        }}
+        #floating-dynamic-legend.collapsed {{
+            min-width: auto;
+            padding: 8px 12px;
+        }}
+        #floating-dynamic-legend.collapsed .legend-head-pill {{
+            border-bottom: none;
+            padding-bottom: 0;
+            margin-bottom: 0;
+        }}
+        #floating-dynamic-legend.collapsed #legend-content {{
+            display: none;
+        }}
+        .legend-grid {{
+            display: grid;
+            grid-template-columns: repeat(2, minmax(125px, 1fr));
+            gap: 4px 12px;
+        }}
+        .legend-grid .legend-item {{
+            margin-bottom: 0;
         }}
     </style>
 </head>
@@ -457,7 +566,7 @@ def generate_leaflet_sig_html(
 
     <!-- Message de secours si Leaflet ne charge pas -->
     <div id="leaflet-fallback-notice" style="display:none; position:absolute; top:20px; left:20px; right:20px; background:#FEF2F2; border:2px solid #EF4444; border-radius:10px; padding:18px; color:#991B1B; z-index:99999; box-shadow:0 10px 25px rgba(0,0,0,0.2);">
-        <h4 style="margin:0 0 8px; font-size:15px; font-weight:800;">⚠️ Chargement du moteur cartographique SIG</h4>
+        <h4 style="margin:0 0 8px; font-size:15px; font-weight:800;">Chargement du moteur cartographique SIG</h4>
         <p style="margin:0; font-size:12px; line-height:1.5;">Le composant Leaflet n'a pas pu être initialisé par le navigateur. Vérifiez votre connexion internet aux CDN ou rechargez la page.</p>
     </div>
 
@@ -507,6 +616,12 @@ def generate_leaflet_sig_html(
         L.control.zoom({{ position: 'topleft' }}).addTo(map);
         L.control.scale({{ position: embeddedMode ? 'bottomright' : 'bottomleft', metric: true, imperial: false }}).addTo(map);
 
+        // Panes dédiés pour contrôler l'empilement et la priorité de survol (communes < isochrones < routes)
+        map.createPane('isochronesPane');
+        map.getPane('isochronesPane').style.zIndex = 415;
+        map.createPane('routesPane');
+        map.getPane('routesPane').style.zIndex = 425;
+
         // Bouton Recenter
         const recenterBtn = L.control({{ position: 'topleft' }});
         recenterBtn.onAdd = function() {{
@@ -518,9 +633,74 @@ def generate_leaflet_sig_html(
         }};
         recenterBtn.addTo(map);
 
-        // 2. Définition des fonds cartographiques certifiés et fiables (CartoDB Positron par défaut)
+        // Bouton Plein écran intégré dans Leaflet (avec repli pseudo-fullscreen)
+        const MAXIMIZE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+        const MINIMIZE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+        let fsButtonEl = null;
+        function syncFullscreenUi() {{
+            if (!fsButtonEl) return;
+            const container = document.getElementById('map-container');
+            const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement || (container && container.classList.contains('pseudo-fullscreen')));
+            fsButtonEl.innerHTML = (isFs ? MINIMIZE_SVG : MAXIMIZE_SVG) + '<span>' + (isFs ? 'Quitter' : 'Plein écran') + '</span>';
+            fsButtonEl.title = isFs ? 'Quitter le mode plein écran' : 'Afficher la carte en plein écran';
+            setTimeout(function() {{ map.invalidateSize(); }}, 140);
+        }}
+        function toggleMapFullscreen() {{
+            const container = document.getElementById('map-container');
+            if (!container) return;
+            const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+            if (fsEl) {{
+                const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+                if (exitFn) exitFn.call(document);
+                container.classList.remove('pseudo-fullscreen');
+                syncFullscreenUi();
+                return;
+            }}
+            if (container.classList.contains('pseudo-fullscreen')) {{
+                container.classList.remove('pseudo-fullscreen');
+                syncFullscreenUi();
+                return;
+            }}
+            const reqFn = container.requestFullscreen || container.webkitRequestFullscreen;
+            if (reqFn) {{
+                try {{
+                    const res = reqFn.call(container);
+                    if (res && typeof res.catch === 'function') {{
+                        res.catch(function() {{
+                            container.classList.add('pseudo-fullscreen');
+                            syncFullscreenUi();
+                        }});
+                    }}
+                }} catch (e) {{
+                    container.classList.add('pseudo-fullscreen');
+                    syncFullscreenUi();
+                }}
+            }} else {{
+                container.classList.add('pseudo-fullscreen');
+                syncFullscreenUi();
+            }}
+        }}
+        document.addEventListener('fullscreenchange', syncFullscreenUi);
+        document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
+        const fullscreenCtrl = L.control({{ position: embeddedMode ? 'topright' : 'topleft' }});
+        fullscreenCtrl.onAdd = function() {{
+            const btn = L.DomUtil.create('button', 'map-fullscreen-btn');
+            btn.type = 'button';
+            btn.id = 'leaflet-fullscreen-btn';
+            fsButtonEl = btn;
+            L.DomEvent.disableClickPropagation(btn);
+            btn.onclick = function(ev) {{
+                ev.preventDefault();
+                toggleMapFullscreen();
+            }};
+            syncFullscreenUi();
+            return btn;
+        }};
+        fullscreenCtrl.addTo(map);
+
+        // 2. Définition des fonds cartographiques certifiés et sans filigrane API
         const basemaps = {{
-            carto_light: L.tileLayer('https://{{s}}.basemaps.cartocdn.com/light_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+            carto_light: L.tileLayer('https://{{s}}.basemaps.cartocdn.com/rastertiles/voyager/{{z}}/{{x}}/{{y}}{{r}}.png', {{
                 attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
                 subdomains: 'abcd',
                 maxZoom: 20
@@ -655,7 +835,7 @@ def generate_leaflet_sig_html(
                     layer.bindPopup(`
                         <div class="popup-card">
                             <div class="popup-head" style="background:#0369a1;">
-                                <h4>🌊 ${{nom}}</h4>
+                                <h4>${{nom}}</h4>
                                 <div class="sub">${{cat}}</div>
                             </div>
                             <div class="popup-body">
@@ -693,7 +873,7 @@ def generate_leaflet_sig_html(
                     layer.bindPopup(`
                         <div class="popup-card">
                             <div class="popup-head" style="background:#ea580c;">
-                                <h4>⚠️ ${{nom}}</h4>
+                                <h4>${{nom}}</h4>
                                 <div class="sub">${{alea}}</div>
                             </div>
                             <div class="popup-body">
@@ -707,56 +887,96 @@ def generate_leaflet_sig_html(
             }}).addTo(layers.hazards);
         }}
 
-        // Couche Zones Estimées d'Accessibilité (Isochrones)
+        // Couche Zones Estimées d'Accessibilité (Isochrones par palier exact, ordre inversé)
         if (isochronesData && isochronesData.features) {{
-            const isoColors = {{
-                15: '#047857',
-                30: '#0d9488',
-                45: '#eab308',
-                60: '#f97316'
+            const legacyBandColors = {{
+                15: '#059669',
+                30: '#14B8A6',
+                45: '#F59E0B',
+                60: '#EA580C'
             }};
-            L.geoJSON(isochronesData, {{
+            const legacyBandOpacities = {{
+                15: 0.55,
+                30: 0.50,
+                45: 0.50,
+                60: 0.50
+            }};
+            const orderedIsoFeatures = isochronesData.features.slice().sort(function(a, b) {{
+                const pa = a.properties || {{}};
+                const pb = b.properties || {{}};
+                const ra = pa.sort_order !== undefined ? Number(pa.sort_order) : -(Number(pa.isochrone_min || 999));
+                const rb = pb.sort_order !== undefined ? Number(pb.sort_order) : -(Number(pb.isochrone_min || 999));
+                return ra - rb;
+            }});
+            const isoGeoLayer = L.geoJSON({{ type: 'FeatureCollection', features: orderedIsoFeatures }}, {{
+                pane: 'isochronesPane',
                 style: function(feat) {{
-                    const m = feat.properties.isochrone_min || 60;
+                    const p = feat.properties || {{}};
+                    const m = p.isochrone_min || 60;
+                    const baseColor = p.color || legacyBandColors[m] || '#DC2626';
+                    const baseFillOpacity = p.fill_opacity !== undefined ? Number(p.fill_opacity) : (legacyBandOpacities[m] || 0.45);
                     return {{
-                        color: isoColors[m] || '#dc2626',
-                        weight: 2,
-                        fillColor: isoColors[m] || '#dc2626',
-                        fillOpacity: 0.22
+                        color: baseColor,
+                        weight: 1.6,
+                        opacity: 0.9,
+                        fillColor: baseColor,
+                        fillOpacity: baseFillOpacity
                     }};
                 }},
                 onEachFeature: function(feat, layer) {{
-                    const p = feat.properties;
+                    const p = feat.properties || {{}};
                     const seuil = p.isochrone_min || '60';
-                    const pop = p.population_couverte ? Number(p.population_couverte).toLocaleString('fr-FR') + ' hab.' : 'Non renseigné';
-                    const pct = p.pct_population_regionale ? p.pct_population_regionale + ' %' : '';
-                    const comCount = p.nb_communes_couvertes || 'Non renseigné';
+                    const bandLabel = p.band_label || ('Accès ≤ ' + seuil + ' min');
+                    const baseFillOpacity = p.fill_opacity !== undefined ? Number(p.fill_opacity) : (legacyBandOpacities[seuil] || 0.45);
+                    const comCount = p.nb_communes_couvertes !== undefined && p.nb_communes_couvertes !== null ? Number(p.nb_communes_couvertes) : 0;
+                    const comWord = comCount > 1 ? 'communes' : 'commune';
+                    const pop = (p.population_couverte !== undefined && p.population_couverte !== null)
+                        ? Number(p.population_couverte).toLocaleString('fr-FR') + ' hab.'
+                        : 'Non renseigné';
+                    const pct = (p.pct_population_regionale !== undefined && p.pct_population_regionale !== null)
+                        ? p.pct_population_regionale + ' %'
+                        : '';
                     const cat = p.threshold_category || 'Accessibilité hospitalière';
-                    layer.bindTooltip(`<b>Accès ≤ ${{seuil}} min</b> (${{pop}})`, {{ sticky: true }});
+                    const headColor = p.color || legacyBandColors[seuil] || '#DC2626';
+                    const totalScope = p.total_communes_scope || 146;
+
+                    layer.bindTooltip(
+                        `<b>${{bandLabel}}</b> · ${{comCount}} ${{comWord}} · ${{pop}}`,
+                        {{ sticky: true }}
+                    );
                     layer.bindPopup(`
                         <div class="popup-card">
-                            <div class="popup-head" style="background:#047857;">
-                                <h4>⏱️ Seuil d'Accès Hospitalier ≤ ${{seuil}} min</h4>
+                            <div class="popup-head" style="background:${{headColor}};">
+                                <h4>${{bandLabel}}</h4>
                                 <div class="sub">${{cat}}</div>
                             </div>
                             <div class="popup-body">
-                                <div class="popup-row"><span class="lbl">Communes couvertes :</span><span class="val">${{comCount}} / 146</span></div>
-                                <div class="popup-row"><span class="lbl">Population couverte :</span><span class="val">${{pop}} (${{pct}})</span></div>
-                                <div class="popup-row"><span class="lbl">Méthode de calcul :</span><span class="val">Modèle empirique communal</span></div>
-                                <div style="margin-top:8px; font-size:10px; color:#64748b; background:#f8fafc; padding:6px; border-radius:4px; border:1px solid #e2e8f0;">
-                                    <b>Note méthodologique :</b> Ce tracé représente l'enveloppe territoriale des chefs-lieux communaux dont le trajet routier ORS respecte ce seuil, et non un isochrone continu au mètre près.
-                                </div>
+                                <div class="popup-row"><span class="lbl">Communes dans cette classe :</span><span class="val">${{comCount}} / ${{totalScope}}</span></div>
+                                <div class="popup-row"><span class="lbl">Population concernée :</span><span class="val">${{pop}}${{pct ? ' (' + pct + ')' : ''}}</span></div>
+                                <div class="popup-row"><span class="lbl">Source :</span><span class="val">ORS v2 &amp; RGPH 2024</span></div>
                             </div>
                         </div>
                     `);
+                    layer.on('mouseover', function() {{
+                        layer.setStyle({{
+                            weight: 3,
+                            color: '#0F172A',
+                            fillOpacity: Math.min(0.82, baseFillOpacity + 0.22)
+                        }});
+                    }});
+                    layer.on('mouseout', function() {{
+                        isoGeoLayer.resetStyle(layer);
+                    }});
                 }}
-            }}).addTo(layers.isochrones);
+            }});
+            isoGeoLayer.addTo(layers.isochrones);
         }}
 
         // Couche Communes (Polygones)
         let communeLayersByCode = {{}};
         if (communesData && communesData.features) {{
             L.geoJSON(communesData, {{
+                smoothFactor: 0,
                 style: function(feat) {{
                     const t = feat.properties.temps_min || 0;
                     let c = '#dc2626';
@@ -767,6 +987,8 @@ def generate_leaflet_sig_html(
                     return {{
                         color: '#475569',
                         weight: 1,
+                        lineJoin: 'round',
+                        lineCap: 'round',
                         fillColor: c,
                         fillOpacity: 0.35
                     }};
@@ -789,7 +1011,7 @@ def generate_leaflet_sig_html(
                     layer.bindPopup(`
                         <div class="popup-card">
                             <div class="popup-head">
-                                <h4>📍 ${{nom}}</h4>
+                                <h4>${{nom}}</h4>
                                 <div class="sub">${{prov}} · Code HCP : ${{code}}</div>
                             </div>
                             <div class="popup-body">
@@ -810,6 +1032,7 @@ def generate_leaflet_sig_html(
         let routeLayers = [];
         if (routesData && routesData.features) {{
             L.geoJSON(routesData, {{
+                pane: 'routesPane',
                 style: function(feat) {{
                     const isRecalc = feat.properties.is_recalculated;
                     return {{
@@ -827,12 +1050,12 @@ def generate_leaflet_sig_html(
                     const d = p.distance_km ? Number(p.distance_km).toFixed(1) + ' km' : 'N/A';
                     const stat = p.statut_calcul || (p.is_recalculated ? 'Recalculé ORS v2' : 'Historique préservé v1');
 
-                    layer.bindTooltip(`<b>${{com}}</b> ➔ <b>${{hosp}}</b> (${{t}})`, {{ sticky: true }});
+                    layer.bindTooltip(`<b>${{com}}</b> → <b>${{hosp}}</b> (${{t}})`, {{ sticky: true }});
                     layer.bindPopup(`
                         <div class="popup-card">
                             <div class="popup-head" style="background:#1e293b;">
-                                <h4>🛣️ Itinéraire d'Évacuation</h4>
-                                <div class="sub">${{com}} ➔ ${{hosp}}</div>
+                                <h4>Itinéraire d'Évacuation</h4>
+                                <div class="sub">${{com}} → ${{hosp}}</div>
                             </div>
                             <div class="popup-body">
                                 <div class="popup-row"><span class="lbl">Temps de parcours estimé :</span><span class="val" style="color:#2563eb;">${{t}}</span></div>
@@ -875,7 +1098,7 @@ def generate_leaflet_sig_html(
                     layer.bindPopup(`
                         <div class="popup-card">
                             <div class="popup-head" style="background:#b91c1c;">
-                                <h4>🏥 ${{nom}}</h4>
+                                <h4>${{nom}}</h4>
                                 <div class="sub">${{catLbl}} [${{cat}}]</div>
                             </div>
                             <div class="popup-body">
@@ -1053,6 +1276,14 @@ def generate_leaflet_sig_html(
         }}
 
         // 7. Légende Cartographique Dynamique
+        function toggleLegendCollapse() {{
+            const panel = document.getElementById('floating-dynamic-legend');
+            const btn = document.getElementById('legend-collapse-btn');
+            if (!panel || !btn) return;
+            const isCollapsed = panel.classList.toggle('collapsed');
+            btn.textContent = isCollapsed ? '+' : '−';
+        }}
+
         function updateLegend() {{
             const container = document.getElementById('legend-content');
             let html = '';
@@ -1072,56 +1303,69 @@ def generate_leaflet_sig_html(
 
             if (chkRoutes) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:4px 0 6px;">Itinéraires routiers :</div>
-                    <div class="legend-item"><span class="legend-box" style="background:#1d4ed8; height:4px;"></span> <span>Recalculé ORS v2 (50)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#059669; height:4px;"></span> <span>Historique préservé v1 (96)</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:2px 0 4px;">Itinéraires routiers :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-box" style="background:#1d4ed8; height:4px;"></span> <span>ORS v2 (50)</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#059669; height:4px;"></span> <span>Préservé v1 (96)</span></div>
+                    </div>
                 `;
             }}
 
             if (chkHosp) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:8px 0 6px;">Hôpitaux publics (SVG) :</div>
-                    <div class="legend-item"><span class="legend-icon"><svg width="14" height="14" viewBox="0 0 28 28"><polygon points="14,2 26,14 14,26 2,14" fill="#b91c1c"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHU Tertiaire (Tanger)</span></div>
-                    <div class="legend-item"><span class="legend-icon"><svg width="14" height="14" viewBox="0 0 28 28"><rect x="3" y="3" width="22" height="22" rx="4" fill="#1d4ed8"/><path d="M14,7 L14,21 M7,14 L21,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHR Secondaire (Tétouan)</span></div>
-                    <div class="legend-item"><span class="legend-icon"><svg width="14" height="14" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" fill="#2563eb"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHP Provincial (8 hôpitaux)</span></div>
-                    <div class="legend-item"><span class="legend-icon"><svg width="14" height="14" viewBox="0 0 28 28"><polygon points="14,3 24,8 24,20 14,25 4,20 4,8" fill="#7c3aed"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>HPr Proximité (4 hôpitaux)</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:6px 0 4px;">Hôpitaux publics :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-icon"><svg width="13" height="13" viewBox="0 0 28 28"><polygon points="14,2 26,14 14,26 2,14" fill="#b91c1c"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHU (Tanger)</span></div>
+                        <div class="legend-item"><span class="legend-icon"><svg width="13" height="13" viewBox="0 0 28 28"><rect x="3" y="3" width="22" height="22" rx="4" fill="#1d4ed8"/><path d="M14,7 L14,21 M7,14 L21,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHR (Tétouan)</span></div>
+                        <div class="legend-item"><span class="legend-icon"><svg width="13" height="13" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" fill="#2563eb"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>CHP (8)</span></div>
+                        <div class="legend-item"><span class="legend-icon"><svg width="13" height="13" viewBox="0 0 28 28"><polygon points="14,3 24,8 24,20 14,25 4,20 4,8" fill="#7c3aed"/><path d="M14,8 L14,20 M8,14 L20,14" stroke="#fff" stroke-width="3"/></svg></span> <span>HPr (4)</span></div>
+                    </div>
                 `;
             }}
 
             if (chkCommunes) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:8px 0 6px;">Classes d'accès communal :</div>
-                    <div class="legend-item"><span class="legend-box" style="background:#047857;"></span> <span>≤ 15 min (Très rapide)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#0d9488;"></span> <span>15–30 min (Bonne accessibilité)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#eab308;"></span> <span>30–45 min (Intermédiaire)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#f97316;"></span> <span>45–60 min (Limitée)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#dc2626;"></span> <span>> 60 min (Critique / Éloignée)</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:6px 0 4px;">Délais communaux :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-box" style="background:#047857;"></span> <span>≤ 15 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#0d9488;"></span> <span>15–30 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#eab308;"></span> <span>30–45 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#f97316;"></span> <span>45–60 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#dc2626;"></span> <span>&gt; 60 min (Critique)</span></div>
+                    </div>
                 `;
             }}
 
             if (chkHydro) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:8px 0 6px;">Hydrographie :</div>
-                    <div class="legend-item"><span class="legend-box" style="background:#0284c7; height:4px;"></span> <span>Oueds majeurs (Strahler 1-2)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#38bdf8; height:2px;"></span> <span>Rivières secondaires</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:6px 0 4px;">Hydrographie :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-box" style="background:#0284c7; height:4px;"></span> <span>Oueds majeurs</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#38bdf8; height:2px;"></span> <span>Rivières sec.</span></div>
+                    </div>
                 `;
             }}
 
             if (chkHazards) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:8px 0 6px;">Contraintes territoriales ABHL :</div>
-                    <div class="legend-item"><span class="legend-box" style="background:#0284c7; opacity:0.6;"></span> <span>Plaines submersibles (Crues)</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#ea580c; opacity:0.6;"></span> <span>Versants instables (Glissements)</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:6px 0 4px;">Contraintes ABHL :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-box" style="background:#0284c7; opacity:0.65;"></span> <span>Crues</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#ea580c; opacity:0.65;"></span> <span>Glissements</span></div>
+                    </div>
                 `;
             }}
 
             if (chkIso) {{
                 html += `
-                    <div style="font-weight:700; color:#0f172a; margin:8px 0 6px;">Zones d'accès estimées (Buffer) :</div>
-                    <div class="legend-item"><span class="legend-box" style="background:#047857; opacity:0.4;"></span> <span>Seuil ≤ 15 min</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#0d9488; opacity:0.4;"></span> <span>Seuil ≤ 30 min</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#eab308; opacity:0.4;"></span> <span>Seuil ≤ 45 min</span></div>
-                    <div class="legend-item"><span class="legend-box" style="background:#f97316; opacity:0.4;"></span> <span>Seuil ≤ 60 min</span></div>
+                    <div style="font-weight:700; color:#0f172a; margin:6px 0 4px;">Isochrones d'urgence :</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-box" style="background:#059669; opacity:0.75;"></span> <span>≤ 15 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#14B8A6; opacity:0.75;"></span> <span>15–30 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#F59E0B; opacity:0.75;"></span> <span>30–45 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#EA580C; opacity:0.75;"></span> <span>45–60 min</span></div>
+                        <div class="legend-item"><span class="legend-box" style="background:#DC2626; opacity:0.70;"></span> <span>&gt; 60 min (Critique)</span></div>
+                    </div>
                 `;
             }}
 

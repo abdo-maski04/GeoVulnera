@@ -40,20 +40,21 @@ HYDRO_RIVERS_GEOJSON = ROOT / "data" / "processed" / "hydro" / "tta_hydrorivers.
 UNAVAILABLE_COLOR = "#94A3B8"
 DISABLED_LAYER_TOOLTIP = "Données Open-Meteo non encore intégrées"
 
-RAIN_RISK_PALETTE = ("#22C55E", "#FACC15", "#F97316", "#DC2626")
-TEMP_WIND_PALETTE = ("#BAE6FD", "#0284C7", "#0D9488", "#9333EA")
+RAIN_CONTINUOUS_PALETTE = ("#E0F2FE", "#38BDF8", "#0284C7", "#1E3A8A")
+RAIN_RISK_PALETTE = ("#10B981", "#F59E0B", "#F97316", "#DC2626")
+TEMP_WIND_PALETTE = ("#FEF3C7", "#F59E0B", "#EA580C", "#B91C1C")
 
 RAIN_DISCRETE_COLORS = {
-    0: "#22C55E",
-    1: "#FACC15",
+    0: "#10B981",
+    1: "#F59E0B",
     2: "#F97316",
     3: "#DC2626",
 }
 
 RISK_SCORE_COLORS = {
-    0: "#22C55E",
-    1: "#FACC15",
-    2: "#FACC15",
+    0: "#10B981",
+    1: "#F59E0B",
+    2: "#F59E0B",
     3: "#F97316",
     4: "#F97316",
     6: "#DC2626",
@@ -61,10 +62,10 @@ RISK_SCORE_COLORS = {
 }
 
 HEAT_DISCRETE_COLORS = {
-    0: "#BAE6FD",
-    1: "#0284C7",
-    2: "#0D9488",
-    3: "#9333EA",
+    0: "#FEF3C7",
+    1: "#F59E0B",
+    2: "#EA580C",
+    3: "#B91C1C",
 }
 
 
@@ -242,6 +243,13 @@ def interpolate_palette(value: float | None, vmin: float, vmax: float, palette: 
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def _static_cache(func):
+    if st is not None and hasattr(st, "cache_data"):
+        return st.cache_data(show_spinner=False)(func)
+    return func
+
+
+@_static_cache
 def load_travel_time_lookup(path: str | Path | None = None) -> dict[str, dict[str, Any]]:
     """Charge la table v2 des temps de trajet indexée strictement sur `commune_code`."""
     csv_path = Path(path) if path is not None else TRAVEL_TIME_V2_CSV
@@ -263,6 +271,7 @@ def load_travel_time_lookup(path: str | Path | None = None) -> dict[str, dict[st
     return lookup
 
 
+@_static_cache
 def load_flood_and_hydro_layers() -> dict[str, Any]:
     """Charge les couches réelles d'aléa inondation ABHL et le réseau hydrographique."""
     flood_features: list[dict[str, Any]] = []
@@ -616,7 +625,7 @@ def get_commune_layer_style(
         val = _clean_float(record.get("precip_mm"))
         if val is None:
             return UNAVAILABLE_COLOR, "Indisponible", status
-        return interpolate_palette(val, vmin, vmax, RAIN_RISK_PALETTE), f"{val:.1f} mm", status
+        return interpolate_palette(val, vmin, vmax, RAIN_CONTINUOUS_PALETTE), f"{val:.1f} mm", status
 
     if layer_id == "rain_threshold":
         r_lvl = _clean_int(record.get("rain_level"))
@@ -767,13 +776,17 @@ def join_weather_to_geojson(
         )
 
     spec = LAYER_SPEC_BY_ID.get(active_commune_layer or "")
+    if active_commune_layer == "rain_precip":
+        legend_palette = list(RAIN_CONTINUOUS_PALETTE)
+    elif spec and spec.palette_kind == "temp_wind":
+        legend_palette = list(TEMP_WIND_PALETTE)
+    else:
+        legend_palette = list(RAIN_RISK_PALETTE)
     legend_info = {
         "layer_id": active_commune_layer,
         "title": spec.label if spec else "Couverture des 146 communes (données en attente)",
         "unit": spec.unit if spec else "",
-        "palette": list(
-            TEMP_WIND_PALETTE if (spec and spec.palette_kind == "temp_wind") else RAIN_RISK_PALETTE
-        ),
+        "palette": legend_palette,
         "mode": spec.mode if spec else "none",
         "vmin": vmin,
         "vmax": vmax,

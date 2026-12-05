@@ -175,7 +175,7 @@ class AppRiskMapTests(unittest.TestCase):
         map_selector = app.radio(key="geovulnera_active_map_selector")
         self.assertIsNotNone(map_selector)
         self.assertEqual(len(map_selector.options), 4)
-        self.assertIn("🛡️ Carte des risques globaux", map_selector.options)
+        self.assertIn("Carte des risques globaux", map_selector.options)
         self.assertNotIn("🌐 Vue SIG Plein Écran (Historique)", map_selector.options)
         self.assertNotIn("⚠️ Carte 2 : Risque & Vulnérabilité Territoriale", map_selector.options)
 

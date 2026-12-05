@@ -129,3 +129,28 @@ def test_thresholds_filters_nulls_and_physical_outliers_without_zero_imputation(
     short_res = compute_thresholds(short_df).iloc[0]
     assert pd.isna(short_res["heat_p65"])
     assert pd.isna(short_res["rain_p65"])
+
+
+def test_thresholds_compute_3d_rain_and_annual_heat_without_7d():
+    # 25 jours continus >= 1 mm => 23 fenêtres continues 3j >= 3 mm (>= MIN_RAIN_DAYS=20)
+    rain_vals = [float((i % 5) + 2) for i in range(25)]  # entre 2 et 6 mm -> somme 3j entre 8 et 15 mm
+    tmax_vals = [18.0 + 0.5 * i for i in range(25)]
+    df = _make_month_df("MA-01-051-0101", (2024, 3), rain_vals, tmax_vals)
+
+    res = compute_thresholds(df)
+    assert len(res) == 1
+    row = res.iloc[0]
+
+    # Aucune colonne 7 jours ne doit exister
+    assert not any("7d" in col for col in res.columns)
+
+    assert pd.notna(row["rain_3d_p65"])
+    assert row["rain_3d_p65"] <= row["rain_3d_p80"] <= row["rain_3d_p90"]
+    assert pd.notna(row["ann_heat_p80"])
+    assert row["ann_heat_p80"] <= row["ann_heat_p90"] <= row["ann_heat_p95"]
+
+    # Trou calendaire cassant la continuité 3 jours -> fenêtres 3j insuffisantes => NaN
+    gapped = df.iloc[::2].copy()  # 1 jour sur 2 => jamais 3 dates consécutives
+    res_gap = compute_thresholds(gapped).iloc[0]
+    assert pd.isna(res_gap["rain_3d_p65"])
+    assert pd.isna(res_gap["rain_3d_p90"])

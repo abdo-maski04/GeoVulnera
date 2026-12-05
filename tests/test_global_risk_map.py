@@ -269,10 +269,10 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertNotIn("Carte 2 : Risque & Vulnérabilité Territoriale", src)
         self.assertFalse((APP / "pages" / "territorial_risk_map.py").exists())
         for label in (
-            '"🛡️ Carte des risques globaux"',
-            '"🏥 Carte Sanitaire & Démographique"',
-            '"🛣️ Itinéraires vers les Hôpitaux"',
-            '"🌦️ Carte Météo & Vulnérabilité"',
+            '"Carte des risques globaux"',
+            '"Carte Sanitaire & Démographique"',
+            '"Itinéraires vers les Hôpitaux"',
+            '"Carte Météo & Vulnérabilité"',
         ):
             self.assertIn(label, src)
         self.assertIn("def render_global_risk_map(", src)
@@ -289,7 +289,7 @@ class GlobalRiskMapTests(unittest.TestCase):
         # 1. Config TOML & Wellnest Theme
         cfg = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["theme"]["primaryColor"], "#1E3A52")
-        self.assertEqual(cfg["theme"]["backgroundColor"], "#EAEEF1")
+        self.assertEqual(cfg["theme"]["backgroundColor"], "#FAFBFC")
         self.assertEqual(cfg["theme"]["secondaryBackgroundColor"], "#FFFFFF")
         self.assertEqual(cfg["theme"]["textColor"], "#1B2B3A")
         self.assertIn("Plus Jakarta Sans", WELLNEST_CSS)
@@ -416,6 +416,22 @@ class GlobalRiskMapTests(unittest.TestCase):
             render_weather_vulnerability_map(dataset=ds_empty)
             all_md = " ".join(str(c.args[0]) for c in mock_md.call_args_list if c.args)
             self.assertIn("—", all_md)
+
+        # 5. Système d'icônes Lucide : aucun emoji dans app/, carrés pastel arrondis
+        import re
+
+        from components.icons import icon_tile, lucide_svg, title_with_icon
+
+        tile_html = icon_tile("heart-pulse", tone="aqua")
+        self.assertIn("border-radius:11px", tile_html)
+        self.assertIn("#E8F8F6", tile_html)
+        self.assertIn("viewBox='0 0 24 24'", lucide_svg("layout-dashboard"))
+        self.assertIn("Filtres", title_with_icon("sliders-horizontal", "Filtres"))
+
+        emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF]")
+        for py_file in (APP).rglob("*.py"):
+            content = py_file.read_text(encoding="utf-8")
+            self.assertFalse(emoji_re.search(content), f"Emoji trouvé dans {py_file}")
 
     def test_sanitary_prepared_data_raises_on_missing_profile_file(self):
         import tempfile

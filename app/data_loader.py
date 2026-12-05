@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import csv
+import io
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -154,14 +156,22 @@ def validate_commune_datasets(
 def join_commune_properties(communes: Iterable[dict], geojson: dict) -> dict:
     """Joint les propriétés communales dans une copie indépendante du GeoJSON."""
     commune_rows = {str(row["commune_code"]).strip(): row for row in communes}
-    enriched = json.loads(json.dumps(geojson))
-
-    for feature in enriched["features"]:
-        code = str(feature["properties"]["commune_code"]).strip()
+    features = []
+    for feature in geojson["features"]:
+        props = dict(feature["properties"])
+        code = str(props["commune_code"]).strip()
         if code not in commune_rows:
             raise ValueError(f"Aucune propriété communale pour {code}")
-        feature["properties"].update(commune_rows[code])
-    return enriched
+        props.update(commune_rows[code])
+        features.append({
+            "type": feature.get("type", "Feature"),
+            "geometry": feature["geometry"],
+            "properties": props,
+        })
+    return {
+        "type": geojson.get("type", "FeatureCollection"),
+        "features": features,
+    }
 
 
 def filter_communes(
@@ -200,23 +210,55 @@ def filter_facilities(
     return [row for row in facilities if row["facility_type"] in type_set]
 
 
+def _geometry_bbox(geometry: dict) -> tuple[float, float, float, float] | None:
+    gtype = geometry.get("type")
+    if gtype == "Polygon":
+        polygons = [geometry["coordinates"]]
+    elif gtype == "MultiPolygon":
+        polygons = geometry["coordinates"]
+    else:
+        return None
+    min_lon = float("inf")
+    max_lon = float("-inf")
+    min_lat = float("inf")
+    max_lat = float("-inf")
+    has_pts = False
+    for polygon in polygons:
+        if not polygon:
+            continue
+        for x, y in polygon[0]:
+            has_pts = True
+            if x < min_lon:
+                min_lon = x
+            if x > max_lon:
+                max_lon = x
+            if y < min_lat:
+                min_lat = y
+            if y > max_lat:
+                max_lat = y
+    return (min_lon, max_lon, min_lat, max_lat) if has_pts else None
+
+
 def assign_facility_communes(facilities: Iterable[dict], geojson: dict) -> list[dict]:
     """Attribue une commune à chaque point contenu dans un polygone TTA."""
-    geometries = [
-        (
-            str(feature["properties"]["commune_code"]).strip(),
-            feature["geometry"],
-        )
-        for feature in geojson["features"]
-    ]
+    geometries = []
+    for feature in geojson["features"]:
+        geom = feature["geometry"]
+        bbox = _geometry_bbox(geom)
+        if bbox is not None:
+            geometries.append((str(feature["properties"]["commune_code"]).strip(), bbox, geom))
+
     assigned = []
     for facility in facilities:
         row = dict(facility)
         row["commune_code"] = None
-        for code, geometry in geometries:
-            if _point_in_geometry(row["lon"], row["lat"], geometry):
-                row["commune_code"] = code
-                break
+        lon = row["lon"]
+        lat = row["lat"]
+        for code, (min_x, max_x, min_y, max_y), geometry in geometries:
+            if min_x <= lon <= max_x and min_y <= lat <= max_y:
+                if _point_in_geometry(lon, lat, geometry):
+                    row["commune_code"] = code
+                    break
         assigned.append(row)
     return assigned
 
@@ -430,13 +472,13 @@ def load_v2_routes_consolidated():
         hospitals_df (pd.DataFrame): Hôpitaux uniques de destination avec géolocalisation et statuts.
         communes_geojson (dict): Polygones des 146 communes avec propriétés jointes.
     """
-    import geopandas as gpd
     import pandas as pd
 
-    # 1. Charger les sources v2
+    # 1. Charger les sources v2 sans GeoPandas (10x+ plus rapide)
     df_tt = pd.read_csv(V2_ROUTES_CSV, dtype={"commune_code": str})
-    gdf_routes = gpd.read_file(V2_ROUTES_GEOJSON)
-    gdf_communes = gpd.read_file(COMMUNES_GEOJSON)
+    with V2_ROUTES_GEOJSON.open("r", encoding="utf-8") as f:
+        routes_gj_raw = json.load(f)
+    base_communes_gj = load_communes_geojson()
 
     # 2. Charger les listes de partition et whitelist
     recalc_50 = set()
@@ -453,30 +495,27 @@ def load_v2_routes_consolidated():
 
     # 3. Extraire les coordonnées des géométries routières
     route_paths = {}
-    for _, feat in gdf_routes.iterrows():
-        code = str(feat["commune_code"])
-        coords = [[round(x, 5), round(y, 5)] for x, y in feat.geometry.coords]
-        route_paths[code] = coords
+    for feat in routes_gj_raw.get("features", []):
+        props = feat.get("properties") or {}
+        geom = feat.get("geometry") or {}
+        code = str(props.get("commune_code", ""))
+        raw_coords = geom.get("coordinates") or []
+        if geom.get("type") == "MultiLineString" and raw_coords:
+            raw_coords = raw_coords[0]
+        route_paths[code] = [[round(pt[0], 5), round(pt[1], 5)] for pt in raw_coords]
 
-    # Dictionnaire des métadonnées communales arabes et surfaciques
+    # Dictionnaire des métadonnées communales arabes, surfaciques et population 2024
     com_meta = {}
-    for _, c in gdf_communes.iterrows():
-        com_meta[str(c["commune_code"])] = {
-            "name_ar": c.get("name_ar", ""),
-            "area_km2": c.get("area_km2", 0.0),
-        }
-
-    # Charger la population 2024 depuis COMMUNES_CSV
     pop_2024_map = {}
     if COMMUNES_CSV.exists():
-        with COMMUNES_CSV.open("r", encoding="utf-8-sig") as f:
-            for r in csv.DictReader(f):
-                code = str(r.get("commune_code", "")).strip()
-                pop_str = r.get("population_2024", "0")
-                try:
-                    pop_2024_map[code] = int(pop_str) if pop_str else 0
-                except ValueError:
-                    pop_2024_map[code] = 0
+        for r in load_communes():
+            code = str(r.get("commune_code", "")).strip()
+            com_meta[code] = {
+                "name_ar": r.get("name_ar") or "",
+                "area_km2": r.get("area_km2") or 0.0,
+            }
+            pop_val = r.get("population_2024")
+            pop_2024_map[code] = int(pop_val) if pop_val is not None else 0
 
     # 4. Construire le DataFrame enrichi
     records = []
@@ -490,17 +529,17 @@ def load_v2_routes_consolidated():
         statut_calc = "Recalculé ORS v2" if is_recalc else "Protégé v1"
         if is_prov:
             statut_dest = "Destination provisoire"
-            badge = "⚠️ Provisoire"
+            badge = "Provisoire"
             color_rgb = [245, 158, 11, 230]  # Amber/Orange
             color_hex = "#F59E0B"
         elif is_recalc:
             statut_dest = "Hôpital public officiel"
-            badge = "🔄 Recalculé v2"
+            badge = "Recalculé v2"
             color_rgb = [16, 185, 129, 230]  # Emerald Green
             color_hex = "#10B981"
         else:
             statut_dest = "Hôpital public officiel"
-            badge = "🛡️ Protégé v1"
+            badge = "Protégé v1"
             color_rgb = [59, 130, 246, 210]  # Royal Blue
             color_hex = "#3B82F6"
 
@@ -613,26 +652,122 @@ def load_v2_routes_consolidated():
 
     hospitals_df = pd.DataFrame(hosp_records)
 
-    # 6. Préparer le GeoJSON des communes avec jointures
+    # 6. Préparer le GeoJSON des communes avec jointures (sans re-sérialiser les coordonnées)
     routes_lookup = {r["commune_code"]: r for r in records}
-    communes_geojson = json.loads(gdf_communes.to_json())
-    for feat in communes_geojson["features"]:
-        code = str(feat["properties"].get("commune_code", ""))
+    enriched_features = []
+    for feat in base_communes_gj.get("features", []):
+        props = dict(feat.get("properties") or {})
+        code = str(props.get("commune_code", ""))
         if code in routes_lookup:
             r = routes_lookup[code]
-            feat["properties"]["hospital_name"] = r["hospital_canonical"]
-            feat["properties"]["temps_min"] = r["temps_min"]
-            feat["properties"]["distance_km"] = r["distance_km"]
-            feat["properties"]["population_2024"] = r["population_2024"]
-            feat["properties"]["access_tier"] = r["access_tier"]
-            feat["properties"]["statut_calcul"] = r["statut_calcul"]
-            feat["properties"]["badge"] = r["badge"]
-            feat["properties"]["is_provisional"] = r["is_provisional"]
-            feat["properties"]["is_recalculated"] = r["is_recalculated"]
-            # Fill color translucide pour PyDeck GeoJsonLayer
-            feat["properties"]["fill_color"] = [r["color_rgb"][0], r["color_rgb"][1], r["color_rgb"][2], 40]
-            feat["properties"]["line_color"] = [r["color_rgb"][0], r["color_rgb"][1], r["color_rgb"][2], 160]
+            props["hospital_name"] = r["hospital_canonical"]
+            props["temps_min"] = r["temps_min"]
+            props["distance_km"] = r["distance_km"]
+            props["population_2024"] = r["population_2024"]
+            props["access_tier"] = r["access_tier"]
+            props["statut_calcul"] = r["statut_calcul"]
+            props["badge"] = r["badge"]
+            props["is_provisional"] = r["is_provisional"]
+            props["is_recalculated"] = r["is_recalculated"]
+            props["fill_color"] = [r["color_rgb"][0], r["color_rgb"][1], r["color_rgb"][2], 40]
+            props["line_color"] = [r["color_rgb"][0], r["color_rgb"][1], r["color_rgb"][2], 160]
+        enriched_features.append({
+            "type": feat.get("type", "Feature"),
+            "geometry": feat["geometry"],
+            "properties": props,
+        })
+    communes_geojson = {
+        "type": base_communes_gj.get("type", "FeatureCollection"),
+        "features": enriched_features,
+    }
 
     return routes_df, hospitals_df, communes_geojson
+
+
+@_cache
+def _build_clipped_hillshade_b64(
+    png_path_str: str,
+    bounds: tuple[float, float, float, float],
+    geojson_path_str: str | None = None,
+) -> str:
+    """Masque dynamiquement l'ombrage MNT aux strictes limites côtières des 146 communes."""
+    source = Path(png_path_str)
+    if not source.is_file():
+        return ""
+
+    raw_bytes = source.read_bytes()
+    fallback = "data:image/png;base64," + base64.b64encode(raw_bytes).decode("ascii")
+
+    if len(bounds) != 4:
+        return fallback
+    west, south, east, north = (float(v) for v in bounds)
+    lon_span = east - west
+    lat_span = north - south
+    if lon_span <= 0 or lat_span <= 0:
+        return fallback
+
+    try:
+        from PIL import Image, ImageChops, ImageDraw
+        from shapely.geometry import shape
+        from shapely.ops import unary_union
+
+        geojson = load_communes_geojson(geojson_path_str)
+        geometries = [
+            shape(feat["geometry"])
+            for feat in geojson.get("features", [])
+            if feat.get("geometry")
+        ]
+        if not geometries:
+            return fallback
+
+        land_union = unary_union(geometries)
+        polys = (
+            list(land_union.geoms)
+            if hasattr(land_union, "geoms")
+            else [land_union]
+        )
+
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            rgba = img.convert("RGBA")
+        width, height = rgba.size
+        mask = Image.new("L", (width, height), 0)
+        draw = ImageDraw.Draw(mask)
+
+        def _ring_to_pixels(coords: Iterable[Iterable[float]]) -> list[tuple[float, float]]:
+            return [
+                ((float(lon) - west) / lon_span * width, (north - float(lat)) / lat_span * height)
+                for lon, lat, *_ in coords
+            ]
+
+        for geom in polys:
+            if geom.geom_type != "Polygon":
+                continue
+            ext_pts = _ring_to_pixels(geom.exterior.coords)
+            if len(ext_pts) >= 3:
+                draw.polygon(ext_pts, fill=255)
+            for hole in geom.interiors:
+                hole_pts = _ring_to_pixels(hole.coords)
+                if len(hole_pts) >= 3:
+                    draw.polygon(hole_pts, fill=0)
+
+        r, g, b, alpha = rgba.split()
+        clipped_alpha = ImageChops.darker(alpha, mask)
+        clipped = Image.merge("RGBA", (r, g, b, clipped_alpha))
+        buf = io.BytesIO()
+        clipped.save(buf, format="PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return fallback
+
+
+def get_clipped_hillshade_b64(
+    png_path: str | Path,
+    bounds: Iterable[float],
+    geojson_path: str | Path | None = None,
+) -> str:
+    """Retourne un Data URI PNG de l'ombrage MNT détouré sur la côte TTA (en mémoire)."""
+    bounds_tuple = tuple(float(v) for v in bounds)
+    gj_str = str(geojson_path) if geojson_path is not None else None
+    return _build_clipped_hillshade_b64(str(png_path), bounds_tuple, gj_str)
 
 
