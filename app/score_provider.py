@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import math
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 # --- Bootstrap des chemins -------------------------------------------------
 # Le module est importé de trois façons différentes :

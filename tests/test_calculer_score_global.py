@@ -6,7 +6,6 @@ Aucun acces base : on teste `construire()` sur des DataFrames.
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from scripts.calculer_score_global import construire
 

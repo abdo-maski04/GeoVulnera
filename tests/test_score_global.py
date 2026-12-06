@@ -5,12 +5,9 @@ Aucun accès base, aucun réseau : uniquement des fonctions pures.
 
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from src.tta_risk.scoring.score_global import (
-    BORNES_DEFAUT,
     ajouter_colonnes,
     compute_score_global,
     est_manquant,

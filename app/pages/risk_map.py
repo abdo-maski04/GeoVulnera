@@ -22,7 +22,6 @@ from components.header import page_header
 from components.icons import icon_tile, title_with_icon
 from data_loader import COMMUNES_GEOJSON
 from folium.plugins import Fullscreen, MarkerCluster
-from score_provider import couleur_affichee, libelle_score
 from global_risk_data import (
     ACCESS_CLASS_COLORS,
     PALETTE_DATATHON,
@@ -38,6 +37,7 @@ from global_risk_data import (
 from jinja2 import Template
 from map_utils import render_map
 from pyproj import Geod
+from score_provider import couleur_affichee, libelle_score
 from wellnest_theme import HIGH_CONTRAST_RISK_BADGES, WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 GEOD = Geod(ellps="WGS84")

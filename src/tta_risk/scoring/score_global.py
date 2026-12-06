@@ -31,7 +31,8 @@ Barème de couleurs (D-022) :
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 # --- Constantes par défaut (surchargées par config/scoring_config.yaml) ---
 ALPHA_DEFAUT = 0.40

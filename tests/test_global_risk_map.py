@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sys
 import unittest
-
-import pandas as pd
 from pathlib import Path
 from unittest.mock import patch
+
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"

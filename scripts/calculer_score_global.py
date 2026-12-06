@@ -37,10 +37,10 @@ if str(RACINE) not in sys.path:
     sys.path.insert(0, str(RACINE))
 
 from src.tta_risk.scoring.exposition import ajouter_exposition  # noqa: E402
+from src.tta_risk.scoring.score import charger_config  # noqa: E402
 from src.tta_risk.scoring.score_global import (  # noqa: E402
     ajouter_colonnes as ajouter_colonnes_score_global,
 )
-from src.tta_risk.scoring.score import charger_config  # noqa: E402
 
 CHEMIN_TEMPS = RACINE / "data" / "processed" / "travel_time_TTA_2024.csv"
 CHEMIN_COMMUNES = RACINE / "data" / "processed" / "communes_TTA_2024.csv"
