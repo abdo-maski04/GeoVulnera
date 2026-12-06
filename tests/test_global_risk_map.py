@@ -193,10 +193,14 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertEqual(_global_risk_fill_color(tamo), grd.PALETTE_DATATHON["muted"])
         self.assertNotEqual(_global_risk_fill_color(tamo), grd.RISK_LEVEL_COLORS["vert"])
 
-        # Alertes justifiées : critique, élevé, pluie, chaleur, accessibilité >45 min
+        # Alertes justifiées, pilotées par le score 0-100 (D-021) :
+        # Tanger (M = 1, 5,8 min) = 61,6/100 -> orange -> « Risque élevé » ;
+        # Tétouan (M = 2/3) = 40,9/100 -> jaune -> « Vigilance » ;
+        # aucune commune n'atteint 85/100 dans cette fixture -> pas de « Risque critique ».
         cats = set(alerts["catégorie"].tolist())
-        self.assertIn("Risque critique", cats)
         self.assertIn("Risque élevé", cats)
+        self.assertIn("Vigilance", cats)
+        self.assertNotIn("Risque critique", cats)
         self.assertIn("Pluie", cats)
         self.assertIn("Chaleur", cats)
         self.assertIn("Accessibilité > 45 min", cats)
@@ -204,7 +208,8 @@ class GlobalRiskMapTests(unittest.TestCase):
         # Explication commune
         exp_ok = grd.explain_commune_risk(tanger, "CONNECTED")
         exp_insuff = grd.explain_commune_risk(tamo, "CONNECTED")
-        self.assertIn("Score global 6/9", exp_ok)
+        self.assertIn("/100 (orange)", exp_ok)
+        self.assertNotIn("/9", exp_ok.split("Explication D-018")[0])
         self.assertIn("DATA_INSUFFICIENT", exp_insuff)
 
         # Top 10 et facteurs dominants

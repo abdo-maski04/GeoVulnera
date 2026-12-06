@@ -53,8 +53,6 @@ SELECT r.commune_code,
        r.rain_level,
        r.heat_level,
        r.danger,
-       r.rain_danger_score,
-       r.heat_danger_score,
        r.score,
        r.niveau
 FROM weather.risk_daily r

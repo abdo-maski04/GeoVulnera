@@ -36,6 +36,16 @@ ANALYSIS_MODES: tuple[tuple[str, str], ...] = (
 ANALYSIS_MODE_KEYS = {label: key for key, label in ANALYSIS_MODES}
 ANALYSIS_MODE_LABELS = {key: label for key, label in ANALYSIS_MODES}
 
+def _libelle_score_row(row) -> str:
+    """Libellé du score affiché (D-021) ; repli sur le score historique 0-9."""
+    try:
+        from score_provider import libelle_score
+
+        return libelle_score(row)
+    except Exception:  # pragma: no cover
+        return f"{row.get('score')}/9"
+
+
 VALID_RISK_SCORES: tuple[int, ...] = (0, 1, 2, 3, 4, 6, 9)
 RISK_LEVEL_ORDER: tuple[str, ...] = ("rouge", "orange", "jaune", "vert")
 # Libellés alignés sur le score global 0-100 (D-021). Le seuil vient de la formule :
@@ -734,7 +744,10 @@ def build_alert_center_rows(
                     "commune": row["name_fr"],
                     "province": row["province"],
                     "phénomène": "Risque combiné",
-                    "valeur_prévue": f"Score {sc}/9 (Danger {row.get('danger')}, Trajet Cl.{row.get('classe_trajet')})",
+                    "valeur_prévue": (
+                        f"Score {_libelle_score_row(row)} "
+                        f"(Danger {row.get('danger')}, Trajet Cl.{row.get('classe_trajet')})"
+                    ),
                     "seuil_référence": "Score ≥ 3",
                     "date_cible": target,
                     "niveau_alerte": str(row.get("niveau") or "alerte").upper(),

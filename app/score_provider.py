@@ -83,6 +83,15 @@ def config_score(chemin: str | Path | None = None) -> dict[str, Any]:
     return fusion
 
 
+def _ligne_vide(row: Any) -> bool:
+    """Vrai uniquement si la ligne est absente ou vide (jamais pour une Series)."""
+    if row is None:
+        return True
+    if isinstance(row, Mapping):
+        return len(row) == 0
+    return False
+
+
 def score_calcule(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None):
     """Calcule le score global 0–100 **à la lecture**, sans base ni pipeline.
 
@@ -93,7 +102,7 @@ def score_calcule(row: Mapping[str, Any] | None, config: Mapping[str, Any] | Non
     Retourne `(score, niveau, detail)` ou `(None, None, {})` si les données
     nécessaires manquent (jamais 0 : une donnée absente n'est pas un risque nul).
     """
-    if not row:
+    if _ligne_vide(row):
         return None, None, {}
     statut = row.get("data_status")
     if statut is not None and str(statut) != "DATA_AVAILABLE":
@@ -129,7 +138,7 @@ def score_affiche(row: Mapping[str, Any] | None, config: Mapping[str, Any] | Non
     `None` signifie « pas de score » : l'application doit afficher « Indisponible »
     ou la couleur grise, jamais 0.
     """
-    if not row:
+    if _ligne_vide(row):
         return None
     cfg = dict(config or config_score())
     if cfg.get("actif", True):
@@ -149,7 +158,7 @@ def score_affiche(row: Mapping[str, Any] | None, config: Mapping[str, Any] | Non
 
 def niveau_affiche(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None) -> str | None:
     """Couleur correspondant au score affiché (`None` => gris)."""
-    if not row:
+    if _ligne_vide(row):
         return None
     cfg = dict(config or config_score())
     if cfg.get("actif", True):
@@ -192,7 +201,7 @@ def couleur_affichee(row: Mapping[str, Any] | None, config: Mapping[str, Any] | 
 
 def libelle_score(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None) -> str:
     """Libellé pour les infobulles : « 87,3/100 (rouge) » ou « 6/9 (rouge) »."""
-    if not row:
+    if _ligne_vide(row):
         return "Indisponible"
     cfg = dict(config or config_score())
     if cfg.get("actif", True):
