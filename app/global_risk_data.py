@@ -548,39 +548,32 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
         name = row["name_fr"]
         prov = row["province"]
         status = row["data_status"]
-        score = row["score"]
         r_lvl = row["rain_level"]
         h_lvl = row["heat_level"]
         precip = row["precip_mm"]
         tmax = row["tmax_c"]
         temps = row["temps_min"]
 
-        if status == "DATA_AVAILABLE" and pd.notna(score):
-            sc_int = int(score)
-            if sc_int >= 6:
-                alerts.append(
-                    {
-                        "commune_code": code,
-                        "commune": name,
-                        "province": prov,
-                        "catégorie": "Risque critique",
-                        "priorité": 1,
-                        "indicateur": f"Score {sc_int}/9 (rouge)",
-                        "détail": f"Danger météo {int(row['danger'])} × Trajet cl. {int(row['classe_trajet'])} · Facteur : {row['raison']}",
-                    }
-                )
-            elif sc_int >= 3:
-                alerts.append(
-                    {
-                        "commune_code": code,
-                        "commune": name,
-                        "province": prov,
-                        "catégorie": "Risque élevé",
-                        "priorité": 2,
-                        "indicateur": f"Score {sc_int}/9 (orange)",
-                        "détail": f"Danger météo {int(row['danger'])} × Trajet cl. {int(row['classe_trajet'])} · Facteur : {row['raison']}",
-                    }
-                )
+        # Alertes pilotées par le score affiché 0-100 (D-021), jamais par le 0-9.
+        niveau_row = niveau_affiche(row) if status == "DATA_AVAILABLE" else None
+        score_row = score_affiche(row) if status == "DATA_AVAILABLE" else None
+        if niveau_row in {"rouge", "orange", "jaune"} and score_row is not None:
+            score_txt = f"{float(score_row):.1f}".replace(".", ",")
+            degrade = {"rouge": "Risque critique", "orange": "Risque élevé", "jaune": "Vigilance"}[niveau_row]
+            alerts.append(
+                {
+                    "commune_code": code,
+                    "commune": name,
+                    "province": prov,
+                    "catégorie": degrade,
+                    "priorité": {"rouge": 1, "orange": 2, "jaune": 3}[niveau_row],
+                    "indicateur": f"Score {score_txt}/100 ({niveau_row})",
+                    "détail": (
+                        f"Météo {int(row['danger'])}/3 × Trajet cl. {int(row['classe_trajet'])}"
+                        f" · Facteur : {row['raison']}"
+                    ),
+                }
+            )
 
         if pg_status in {"CONNECTED", "RISK_EMPTY_FORECAST_ONLY"}:
             if pd.notna(r_lvl) and int(r_lvl) >= 2:
@@ -835,6 +828,20 @@ def explain_commune_risk(row: dict[str, Any] | pd.Series, pg_status: str) -> str
         "chaleur": "la chaleur prévue (facteur dominant)",
         "eloignement": "l'éloignement routier vers l'hôpital (facteur dominant)",
     }.get(str(raison), "le croisement météo × trajet")
+
+    score_aff, niveau_aff, detail = score_calcule(row)
+    if score_aff is not None and niveau_aff is not None:
+        meteo = detail.get("M")
+        acces = detail.get("A")
+        meteo_txt = f"{float(meteo):.2f}".replace(".", ",") if meteo is not None else "—"
+        acces_txt = f"{float(acces):.2f}".replace(".", ",") if acces is not None else "—"
+        score_txt = f"{float(score_aff):.1f}".replace(".", ",")
+        return (
+            f"Score global {score_txt}/100 ({niveau_aff}) = météo M {meteo_txt} "
+            f"(pluie {int(row.get('rain_level') or 0)}/3, chaleur {int(row.get('heat_level') or 0)}/3) "
+            f"× accès (0,60 + 0,40 × {acces_txt}) pour {temps_txt} vers {hospital} "
+            f"(classe {classe or '—'}). Explication D-018 : {reason_text}."
+        )
 
     return (
         f"Score global {int(score)}/9 ({row.get('niveau')}) = danger météo {int(danger)}/3 × "
