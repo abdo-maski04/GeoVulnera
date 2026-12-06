@@ -247,9 +247,9 @@ def _commune_popup_html(props: dict[str, Any]) -> str:
 
     danger = props.get("danger")
     danger_txt = f"{danger}/3" if danger is not None else "Indisponible"
-    score = props.get("score")
-    niveau = _safe_text(props.get("niveau")) if props.get("niveau") else None
-    score_txt = f"{score}/9 ({niveau})" if (score is not None and niveau) else "Indisponible"
+    from score_provider import libelle_score
+
+    score_txt = libelle_score(props) if props else "Indisponible"
     raison_txt = _safe_text(props.get("raison")) if props.get("raison") else "Indisponible"
     temps_txt = _fmt_num(props.get("temps_min"), 1, "min")
     classe_txt = f"Classe {props.get('classe_trajet')}" if props.get("classe_trajet") is not None else "Indisponible"

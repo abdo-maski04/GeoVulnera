@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 import unittest
+
+import pandas as pd
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,6 +136,39 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertIsNone(grd.compute_access_class_from_minutes(None))
         self.assertIsNone(grd.compute_access_class_from_minutes(700.0))
 
+    def test_score_global_et_population_exposee(self):
+        """D-021 : score 0-100 exposé partout, population en propriété dérivée."""
+        ds = grd.build_global_risk_dataset(pg_payload=_sample_pg_connected())
+        df = grd.build_global_risk_table(ds, "2026-12-01")
+
+        for colonne in ("score_global", "niveau_global", "score_source", "population_exposee"):
+            self.assertIn(colonne, df.columns)
+
+        tanger = df[df["commune_code"] == "MA-01-511-0100"].iloc[0].to_dict()
+        # Pas de colonne en base dans la fixture -> repli sur le calcul à la lecture
+        self.assertEqual(tanger["score_source"], "CALCULE")
+        self.assertIsNotNone(tanger["score_global"])
+        # Recalcul indépendant : M = 1 - (1-R)(1-H), A = (T-1)/119,2, S = 100·M·(0,60+0,40·A)
+        m_meteo = 1 - (1 - tanger["rain_level"] / 3) * (1 - (tanger["heat_level"] or 0) / 3)
+        a_acces = min(max((tanger["temps_min"] - 1.0) / 119.2, 0.0), 1.0)
+        self.assertAlmostEqual(tanger["score_global"], round(100 * m_meteo * (0.60 + 0.40 * a_acces), 2), places=2)
+        self.assertIn(tanger["niveau_global"], ("vert", "jaune", "orange", "rouge"))
+        # population_exposee = population * S / 100 (jamais un facteur de S)
+        self.assertEqual(
+            tanger["population_exposee"],
+            int(round(tanger["population_2024"] * tanger["score_global"] / 100.0)),
+        )
+
+        # Donnée insuffisante -> aucun score, aucune population exposée (jamais 0)
+        tamo = df[df["commune_code"] == "MA-01-151-0323"].iloc[0].to_dict()
+        self.assertTrue(pd.isna(tamo["score_global"]))
+        self.assertTrue(pd.isna(tamo["population_exposee"]))
+
+        kpis = grd.compute_global_kpis(df, grd.build_justified_alerts(df, ds["pg_status"]), ds["pg_status"])
+        self.assertEqual(kpis["exposed_population"], int(df["population_exposee"].dropna().sum()))
+        self.assertGreater(kpis["exposed_population"], 0)
+        self.assertIsNotNone(kpis["rouge_score_count"])
+
     def test_connected_risk_daily_kpis_alerts_analytics_and_colors(self):
         ds = grd.build_global_risk_dataset(pg_payload=_sample_pg_connected())
         df = grd.build_global_risk_table(ds, "2026-12-01")
@@ -151,8 +186,10 @@ class GlobalRiskMapTests(unittest.TestCase):
         tamo = df[df["commune_code"] == "MA-01-151-0323"].iloc[0].to_dict()
         self.assertEqual(kpis["exposed_population_rouge"], tanger["population_2024"])
 
-        # Couleurs strictes : rouge pour Tanger, gris neutre pour DATA_INSUFFICIENT (jamais vert)
-        self.assertEqual(_global_risk_fill_color(tanger), grd.RISK_LEVEL_COLORS["rouge"])
+        # Couleurs selon le score affiché (D-021) : Tanger = danger max + trajet court
+        # => S ≈ 60/100 => ORANGE (le rouge exige plus de 75 min de trajet).
+        # Gris neutre pour DATA_INSUFFICIENT (jamais vert).
+        self.assertEqual(_global_risk_fill_color(tanger), grd.RISK_LEVEL_COLORS["orange"])
         self.assertEqual(_global_risk_fill_color(tamo), grd.PALETTE_DATATHON["muted"])
         self.assertNotEqual(_global_risk_fill_color(tamo), grd.RISK_LEVEL_COLORS["vert"])
 

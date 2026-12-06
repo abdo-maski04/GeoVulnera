@@ -21,6 +21,23 @@ from typing import Any
 
 import pandas as pd
 
+# Point d'accès unique au score affiché (D-021) : colonne en base -> calcul à la
+# lecture -> score historique. Import tolérant (app/ ou package app.*).
+try:  # pragma: no cover - dépend du contexte d'exécution
+    from score_provider import niveau_affiche, score_affiche, score_calcule
+except Exception:  # pragma: no cover
+    try:
+        from app.score_provider import niveau_affiche, score_affiche, score_calcule
+    except Exception:
+        def score_calcule(row, config=None):  # type: ignore
+            return None, None, {}
+
+        def score_affiche(row, config=None):  # type: ignore
+            return None
+
+        def niveau_affiche(row, config=None):  # type: ignore
+            return None
+
 try:
     import streamlit as st
 except ImportError:
@@ -245,6 +262,8 @@ def query_postgres_global_risk() -> dict[str, Any]:
                            r.classe_trajet,
                            r.score,
                            r.niveau,
+                           r.score_global,
+                           r.niveau_global,
                            r.raison,
                            r.data_status,
                            r.computed_at,
@@ -287,6 +306,8 @@ def query_postgres_global_risk() -> dict[str, Any]:
                            NULL::smallint AS classe_trajet,
                            NULL::smallint AS score,
                            NULL::text AS niveau,
+                           NULL::numeric(5,2) AS score_global,
+                           NULL::text AS niveau_global,
                            NULL::text AS raison,
                            'DATA_UNAVAILABLE'::text AS data_status,
                            f.ingested_at AS computed_at,
@@ -338,6 +359,8 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
         "classe_trajet": _clean_int(raw.get("classe_trajet")),
         "score": _clean_int(raw.get("score")),
         "niveau": _clean_str(raw.get("niveau")),
+        "score_global": _clean_float(raw.get("score_global")),
+        "niveau_global": _clean_str(raw.get("niveau_global")),
         "raison": _clean_str(raw.get("raison")),
         "data_status": _clean_str(raw.get("data_status")) or "DATA_UNAVAILABLE",
         "computed_at": ca_str,
@@ -439,6 +462,38 @@ def build_global_risk_table(dataset: dict[str, Any], selected_date: str | None) 
             danger = None
             raison = None
 
+        # ---- Score affiché 0-100 (D-021) : base -> calcul -> historique
+        row_score = {
+            "data_status": data_status,
+            "score_global": _clean_float(rec.get("score_global")) if rec else None,
+            "niveau_global": _clean_str(rec.get("niveau_global")) if rec else None,
+            "rain_level": rain_level,
+            "heat_level": heat_level,
+            "temps_min": temps_min,
+            "score": score,
+            "niveau": niveau,
+        }
+        score_valeur = None
+        niveau_valeur = None
+        score_source = None
+        if data_status == "DATA_AVAILABLE":
+            if row_score["score_global"] is not None:
+                score_valeur = row_score["score_global"]
+                niveau_valeur = row_score["niveau_global"] or niveau_affiche(row_score)
+                score_source = "BASE"
+            else:
+                score_calc, niveau_calc, _ = score_calcule(row_score)
+                if score_calc is not None:
+                    score_valeur, niveau_valeur, score_source = score_calc, niveau_calc, "CALCULE"
+                elif score is not None:
+                    score_valeur, niveau_valeur, score_source = score, niveau, "HISTORIQUE"
+
+        # ---- Population exposée = population × S/100 (propriété dérivée, jamais un facteur)
+        population_brute = _clean_int(c.get("population_2024"))
+        population_exposee = None
+        if population_brute is not None and score_valeur is not None:
+            population_exposee = int(round(float(population_brute) * float(score_valeur) / 100.0))
+
         rows.append(
             {
                 "commune_code": code,
@@ -471,6 +526,10 @@ def build_global_risk_table(dataset: dict[str, Any], selected_date: str | None) 
                 "hospital_lon": _clean_float(tt.get("hospital_lon")),
                 "score": score,
                 "niveau": niveau,
+                "score_global": score_valeur,
+                "niveau_global": niveau_valeur,
+                "score_source": score_source,
+                "population_exposee": population_exposee,
                 "raison": raison,
                 "data_status": data_status,
             }
@@ -629,16 +688,28 @@ def compute_global_kpis(
         rouge_mask = avail_mask & (df["niveau"] == "rouge")
         exposed_pop_rouge: int | None = int(df.loc[rouge_mask, "population_2024"].dropna().sum())
         exposed_pop_high_crit: int | None = int(df.loc[high_crit_mask, "population_2024"].dropna().sum())
+        # --- indicateur dérivé (D-021) : Σ population × S/100
+        if "population_exposee" in df.columns:
+            exposed_population: int | None = int(df["population_exposee"].dropna().sum())
+        else:
+            exposed_population = None
+        rouge_score: int | None = (
+            int((df["niveau_global"] == "rouge").sum()) if "niveau_global" in df.columns else None
+        )
     else:
         high_crit_count = None
         exposed_pop_rouge = None
         exposed_pop_high_crit = None
+        exposed_population = None
+        rouge_score = None
 
     return {
         "total_communes": total_communes,
         "high_critical_count": high_crit_count,
         "exposed_population_rouge": exposed_pop_rouge,
         "exposed_population_high_critical": exposed_pop_high_crit,
+        "exposed_population": exposed_population,
+        "rouge_score_count": rouge_score,
         "avg_access_min": avg_access_min,
         "over_45_count": over_45_count,
         "alerts_count": int(len(alerts_df)) if alerts_df is not None else 0,

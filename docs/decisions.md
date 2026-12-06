@@ -265,3 +265,70 @@ trajet a servi.
 « éloignées » : c'est le prix d'une définition plus stricte de la destination
 (aller à l'hôpital, pas au poste de santé le plus proche). Un temps plus long
 mais plus juste est préférable pour un indicateur d'accès aux soins.
+
+---
+
+## D-020 — Score global 0–100 : ajouté à côté du score historique (jamais à la place)
+
+**Contexte.** Le score `danger × classe_trajet ∈ {0,1,2,3,4,6,9}` ne prend que 7
+valeurs, produit de nombreuses égalités (39 lignes sur une journée partagent la
+valeur 6 : `danger 2 × classe 3` et `danger 3 × classe 2`) et ne distingue pas
+45 min de 120 min de trajet.
+
+**Décision.** Un score continu est calculé **en plus** :
+
+```
+R = rain_danger_score/3        H = heat_danger_score/3
+M = 1 − (1−R)(1−H)             danger météo, 0 → 1
+A = (temps_min − 1,0)/119,2    accessibilité, 0 → 1
+S = 100 × M × (0,60 + 0,40 × A)   score global, 0 → 100
+```
+
+`M` combine les deux aléas par union probabiliste (recommandation de
+`docs/scoring/ETUDE_METHODOLOGIQUE_SCORE_GLOBAL.md`), `A` est linéaire sur
+l'étendue réelle ORS v2 `[1,0 ; 120,2] min`.
+
+**Modalités d'application.**
+- Le score historique **n'est pas modifié** : `weather.risk_daily.score`,
+  `niveau`, la contrainte `CHECK (score IN (0,1,2,3,4,6,9))` et la contrainte de
+  cohérence `score = danger × classe_trajet` restent en place.
+- Le nouveau score vit dans `score_global NUMERIC(5,2)` et `niveau_global TEXT`
+  (`sql/migrate_score_global.sql`), donc **aucune ligne existante n'est écrasée**.
+- **Un seul score est affiché** : `app/score_provider.py` est le point d'accès
+  unique. Repli automatique sur le score historique si `score_global` est `NULL`.
+- Une donnée manquante ne vaut **jamais** 0 : `score_global` reste `NULL` (gris).
+
+**Justification du plancher 0,60.** Sous aléa maximal, le score ne descend pas
+sous 60 : une ville avec un hôpital à 3 minutes reste en vigilance plutôt qu'à 0,
+car l'aléa météorologique est réel. La variante `S = 100 × M × A` (sans plancher)
+a été écartée : elle écrase les villes à 0 pendant une tempête.
+
+## D-021 — Barème de couleurs du score global
+
+| Couleur | Règle | Équivalent métier |
+|---|---|---|
+| vert | `S < 25` | aucun aléa, ou pluie faible et trajet < 45 min |
+| jaune | `25 ≤ S < 50` | pluie faible mais commune déjà isolée |
+| orange | `50 ≤ S < 85` | aléa fort et > 45 min, ou aléa maximal jusqu'à 75 min |
+| **rouge** | **`S ≥ 85`** | **danger maximal ET plus de 75 min de trajet** |
+| gris | `NULL` | données manquantes |
+
+**Pourquoi 85 et non 65.** Un seuil à 65 (rupture de Fisher-Jenks) classe
+**128 communes sur 146 (87,7 %)** en rouge lors de la tempête du 30 mars 2024 :
+la carte redevient illisible. À 85, il reste **18 communes** (12,3 %), qui sont
+exactement celles situées à plus de 75 minutes d'un hôpital (Tamorot, Iounane,
+Bni Selmane, Bni Ahmed Gharbia, Bni Mansour, Bni Smih…).
+
+**Propriété structurelle à assumer.** Sous aléa maximal (`M = 1`), `S ∈ [60 ; 100]` :
+**aucune commune ne peut être verte ni jaune**. C'est la conséquence du plancher
+et cela se défend : pendant une tempête régionale, il n'existe pas de commune « à
+faible risque ». En temps ordinaire, le vert et le jaune dominent.
+
+**Homogénéité des bornes.** À `M = 1/3`, `S = 20` pour la commune la plus proche ;
+`S < 25` correspond à `temps_min < 45,7 min`, et `S = 50` (à `M = 2/3`) à
+`temps_min ≈ 45,7 min` : le barème retrouve la borne historique des 45 minutes
+de D-015.
+
+**Arrondi obligatoire.** `100 × (1/3) × 0,60 = 19.999999999999996` en flottant :
+le score est arrondi à 2 décimales **avant** toute comparaison, sinon une commune
+peut changer de couleur pour un artefact de représentation.

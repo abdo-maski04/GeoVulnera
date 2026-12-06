@@ -38,11 +38,13 @@ ANALYSIS_MODE_LABELS = {key: label for key, label in ANALYSIS_MODES}
 
 VALID_RISK_SCORES: tuple[int, ...] = (0, 1, 2, 3, 4, 6, 9)
 RISK_LEVEL_ORDER: tuple[str, ...] = ("rouge", "orange", "jaune", "vert")
+# Libellés alignés sur le score global 0-100 (D-021). Le seuil vient de la formule :
+# rouge = double aléa ET plus de 75 min de trajet.
 RISK_LEVEL_LABELS: dict[str, str] = {
-    "rouge": "Rouge — Critique (6–9)",
-    "orange": "Orange — Élevé (3–4)",
-    "jaune": "Jaune — Modéré (1–2)",
-    "vert": "Vert — Faible (0)",
+    "rouge": "Rouge — Critique (S ≥ 85)",
+    "orange": "Orange — Élevé (50 ≤ S < 85)",
+    "jaune": "Jaune — Vigilance (25 ≤ S < 50)",
+    "vert": "Vert — Faible (S < 25)",
 }
 RISK_LEVEL_COLORS: dict[str, str] = {
     "rouge": "#DC2626",

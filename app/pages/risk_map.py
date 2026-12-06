@@ -22,6 +22,7 @@ from components.header import page_header
 from components.icons import icon_tile, title_with_icon
 from data_loader import COMMUNES_GEOJSON
 from folium.plugins import Fullscreen, MarkerCluster
+from score_provider import couleur_affichee, libelle_score
 from global_risk_data import (
     ACCESS_CLASS_COLORS,
     PALETTE_DATATHON,
@@ -405,9 +406,16 @@ GLOBAL_BASEMAP_TILES = {
 
 
 def _global_risk_fill_color(row: dict[str, Any] | None) -> str:
-    """Couleur stricte d'une commune selon son score global validé (`#94A3B8` si absent)."""
+    """Couleur d'une commune selon le score affiché (D-021), `#94A3B8` si absent.
+
+    Passe par `app.score_provider` : score global 0-100 s'il est disponible,
+    sinon calculé à la lecture, sinon score historique. Un seul barème.
+    """
     if not row or row.get("data_status") != "DATA_AVAILABLE":
         return PALETTE_DATATHON["muted"]
+    couleur_score = couleur_affichee(row)
+    if couleur_score:
+        return couleur_score
     niveau = row.get("niveau")
     if niveau in RISK_LEVEL_COLORS:
         return RISK_LEVEL_COLORS[niveau]
@@ -588,8 +596,7 @@ def build_global_risk_folium_map(
         props = dict(feat.get("properties") or {})
         code = str(props.get("commune_code") or "").strip()
         row = row_by_code.get(code)
-        score_val = row.get("score") if row else None
-        score_txt = f"{int(score_val)}/9 ({row.get('niveau')})" if (row and row.get("data_status") == "DATA_AVAILABLE" and pd.notna(score_val)) else "Indisponible"
+        score_txt = libelle_score(row) if row else "Indisponible"
         temps_txt = f"{row['temps_min']:.1f} min (Cl. {row.get('classe_trajet')})" if (row and pd.notna(row.get("temps_min"))) else "Indisponible"
         props["_gr_score_txt"] = score_txt
         props["_gr_temps_txt"] = temps_txt
@@ -872,11 +879,11 @@ def _build_global_risk_legend_html(
     sections: list[str] = []
     if show_risk:
         risk_items = [
-            ("#10B981", "Faible · Vert (0)"),
-            ("#F59E0B", "Modéré · Jaune (1–2)"),
-            ("#F97316", "Élevé · Orange (3–4)"),
-            ("#DC2626", "Critique · Rouge (6–9)"),
-            ("#94A3B8", "En attente"),
+            ("#10B981", "Faible · Vert (S < 25)"),
+            ("#F59E0B", "Vigilance · Jaune (25–50)"),
+            ("#F97316", "Élevé · Orange (50–85)"),
+            ("#DC2626", "Critique · Rouge (≥ 85)"),
+            ("#94A3B8", "Données manquantes"),
         ]
         swatches = "".join(
             f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
@@ -886,7 +893,7 @@ def _build_global_risk_legend_html(
         )
         sections.append(
             "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
-            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–9)</span>"
+            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–100)</span>"
             f"{swatches}</div>"
         )
 
