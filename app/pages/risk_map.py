@@ -37,6 +37,7 @@ from global_risk_data import (
 from jinja2 import Template
 from map_utils import render_map
 from pyproj import Geod
+from score_provider import couleur_affichee, libelle_score, niveau_affiche, score_affiche
 from wellnest_theme import HIGH_CONTRAST_RISK_BADGES, WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 GEOD = Geod(ellps="WGS84")
@@ -405,9 +406,16 @@ GLOBAL_BASEMAP_TILES = {
 
 
 def _global_risk_fill_color(row: dict[str, Any] | None) -> str:
-    """Couleur stricte d'une commune selon son score global validé (`#94A3B8` si absent)."""
+    """Couleur d'une commune selon le score affiché (D-021), `#94A3B8` si absent.
+
+    Passe par `app.score_provider` : score global 0-100 s'il est disponible,
+    sinon calculé à la lecture, sinon score historique. Un seul barème.
+    """
     if not row or row.get("data_status") != "DATA_AVAILABLE":
         return PALETTE_DATATHON["muted"]
+    couleur_score = couleur_affichee(row)
+    if couleur_score:
+        return couleur_score
     niveau = row.get("niveau")
     if niveau in RISK_LEVEL_COLORS:
         return RISK_LEVEL_COLORS[niveau]
@@ -588,8 +596,7 @@ def build_global_risk_folium_map(
         props = dict(feat.get("properties") or {})
         code = str(props.get("commune_code") or "").strip()
         row = row_by_code.get(code)
-        score_val = row.get("score") if row else None
-        score_txt = f"{int(score_val)}/9 ({row.get('niveau')})" if (row and row.get("data_status") == "DATA_AVAILABLE" and pd.notna(score_val)) else "Indisponible"
+        score_txt = libelle_score(row) if row else "Indisponible"
         temps_txt = f"{row['temps_min']:.1f} min (Cl. {row.get('classe_trajet')})" if (row and pd.notna(row.get("temps_min"))) else "Indisponible"
         props["_gr_score_txt"] = score_txt
         props["_gr_temps_txt"] = temps_txt
@@ -872,11 +879,11 @@ def _build_global_risk_legend_html(
     sections: list[str] = []
     if show_risk:
         risk_items = [
-            ("#10B981", "Faible · Vert (0)"),
-            ("#F59E0B", "Modéré · Jaune (1–2)"),
-            ("#F97316", "Élevé · Orange (3–4)"),
-            ("#DC2626", "Critique · Rouge (6–9)"),
-            ("#94A3B8", "En attente"),
+            ("#10B981", "Faible · Vert (S < 25)"),
+            ("#F59E0B", "Vigilance · Jaune (25–50)"),
+            ("#F97316", "Élevé · Orange (50–85)"),
+            ("#DC2626", "Critique · Rouge (≥ 85)"),
+            ("#94A3B8", "Données manquantes"),
         ]
         swatches = "".join(
             f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
@@ -886,7 +893,7 @@ def _build_global_risk_legend_html(
         )
         sections.append(
             "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
-            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–9)</span>"
+            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–100)</span>"
             f"{swatches}</div>"
         )
 
@@ -1270,11 +1277,11 @@ def render_global_risk_map(
                     st.caption("Cliquez une commune sur la carte pour afficher sa fiche détaillée.")
                 else:
                     st_val = str(row_sel.get("data_status") or "DATA_UNAVAILABLE")
-                    lvl_val = str(row_sel.get("niveau") or "").lower()
-                    sc_val = row_sel.get("score")
-                    if st_val == "DATA_AVAILABLE" and pd.notna(sc_val) and lvl_val in HIGH_CONTRAST_RISK_BADGES:
+                    lvl_val = str(niveau_affiche(row_sel) or "").lower()
+                    sc_val = score_affiche(row_sel)
+                    if st_val == "DATA_AVAILABLE" and sc_val is not None and lvl_val in HIGH_CONTRAST_RISK_BADGES:
                         badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES[lvl_val]
-                        badge_txt = f"{int(sc_val)}/9 · {lvl_val.upper()}"
+                        badge_txt = f"{float(sc_val):.1f}".replace(".", ",") + f"/100 · {lvl_val.upper()}"
                     else:
                         badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES["unavailable"]
                         badge_txt = st_val
@@ -1573,15 +1580,29 @@ def render_global_risk_map(
                 fig_top = go.Figure(
                     go.Bar(
                         y=ordered["name_fr"].tolist(),
-                        x=ordered["score"].tolist(),
+                        x=(
+                            ordered["score_global"].tolist()
+                            if "score_global" in ordered.columns
+                            else ordered["score"].tolist()
+                        ),
                         orientation="h",
                         marker_color=[
                             RISK_LEVEL_COLORS.get(n, PALETTE_DATATHON["muted"])
                             for n in ordered["niveau"]
                         ],
                         text=[
-                            f"{int(s)}/9 · {_fmt_gr_number(p, ' hab.')}"
-                            for s, p in zip(ordered["score"], ordered["population_2024"], strict=False)
+                            f"{float(s):.0f}/100 · {_fmt_gr_number(p, ' hab.')}"
+                            if s is not None and pd.notna(s)
+                            else f"—/100 · {_fmt_gr_number(p, ' hab.')}"
+                            for s, p in zip(
+                                (
+                                    ordered["score_global"]
+                                    if "score_global" in ordered.columns
+                                    else ordered["score"]
+                                ),
+                                ordered["population_2024"],
+                                strict=False,
+                            )
                         ],
                         textposition="auto",
                     )
@@ -1693,7 +1714,8 @@ def render_global_risk_map(
                 f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(st_txt)}</span>"
             )
 
-            sc_str = f"{int(r['score'])}/9" if pd.notna(r.get("score")) else "—"
+            sc_aff = score_affiche(r)
+            sc_str = f"{float(sc_aff):.1f}".replace(".", ",") + "/100" if sc_aff is not None else "—"
             dng_str = f"{int(r['danger'])}/3" if pd.notna(r.get("danger")) else "—"
             cls_str = f"Cl. {int(r['classe_trajet'])}" if pd.notna(r.get("classe_trajet")) else "—"
             rain_str = f"{float(r['precip_mm']):.1f}" if pd.notna(r.get("precip_mm")) else "—"

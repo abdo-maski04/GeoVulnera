@@ -63,6 +63,16 @@ RANKING_FILTER_DEFAULTS = {
 }
 
 
+def _score_affiche(row):
+    """Score affiché 0-100 (D-021) ; None -> repli historique."""
+    try:
+        from score_provider import score_affiche
+
+        return score_affiche(row)
+    except Exception:  # pragma: no cover
+        return None
+
+
 def _fmt(value: Any, digits: int = 0) -> str:
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return "Données non disponibles"
@@ -2197,7 +2207,12 @@ def _build_alerts_command_rows(
         metrics_parts: list[str] = []
 
         if score is not None:
-            metrics_parts.append(f"Score {score}/9")
+            _score_aff = _score_affiche(r)
+            metrics_parts.append(
+                f"Score {float(_score_aff):.1f}".replace(".", ",") + "/100"
+                if _score_aff is not None
+                else f"Score {score}/9"
+            )
 
         # 1. Pluie / Inondation (données live uniquement)
         rain_triggered = False

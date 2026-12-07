@@ -29,6 +29,7 @@ from src.tta_risk.db.database import get_connection
 from src.tta_risk.scoring.daily import ajouter_score, charger_temps, verifier_temps
 from src.tta_risk.scoring.danger import compute_danger
 from src.tta_risk.scoring.score import personnes_exposees
+from src.tta_risk.scoring.score_global import compute_score_global, niveau_global
 
 REFERENTIEL = Path("data/processed/communes_TTA_2024.csv")
 DOSSIER_SORTIE = Path("data/processed")
@@ -51,6 +52,10 @@ COLONNES_SORTIE = [
     "niveau",
     "raison",
     "personnes_exposees",
+    # --- score global 0-100 (D-021) : ajouté, jamais à la place des colonnes historiques
+    "score_global",
+    "niveau_global",
+    "population_exposee",
 ]
 
 REQUETE_JOURNEE = """
@@ -128,6 +133,21 @@ def construire(jour: str) -> pd.DataFrame:
     resultat["personnes_exposees"] = [
         personnes_exposees(population, couleur)
         for population, couleur in zip(resultat["population_2024"], resultat["niveau"])
+    ]
+    # --- Score global 0-100 (D-021) : colonnes AJOUTÉES, calculs historiques inchangés.
+    scores = [
+        compute_score_global(pluie, chaleur, temps)[0]
+        for pluie, chaleur, temps in zip(
+            resultat["rain_level"], resultat["heat_level"], resultat["temps_min"]
+        )
+    ]
+    resultat["score_global"] = scores
+    resultat["niveau_global"] = [niveau_global(v) for v in scores]
+    resultat["population_exposee"] = [
+        int(round(float(population) * float(score) / 100.0))
+        if pd.notna(population) and score is not None
+        else None
+        for population, score in zip(resultat["population_2024"], scores)
     ]
     return resultat[COLONNES_SORTIE]
 

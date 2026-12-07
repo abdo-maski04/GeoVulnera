@@ -51,6 +51,26 @@ RAIN_DISCRETE_COLORS = {
     3: "#DC2626",
 }
 
+def _couleur_score(record) -> str | None:
+    """Couleur du score affiché 0-100 (repli : None -> palette historique)."""
+    try:
+        from score_provider import couleur_affichee
+
+        return couleur_affichee(record)
+    except Exception:  # pragma: no cover
+        return None
+
+
+def _libelle_score(record) -> str | None:
+    """Libellé « 61,6/100 (orange) » (repli : None -> « 3/9 (orange) »)."""
+    try:
+        from score_provider import libelle_score
+
+        return libelle_score(record)
+    except Exception:  # pragma: no cover
+        return None
+
+
 RISK_SCORE_COLORS = {
     0: "#10B981",
     1: "#F59E0B",
@@ -657,9 +677,15 @@ def get_commune_layer_style(
         sc = _clean_int(record.get("score"))
         if status != "DATA_AVAILABLE" or sc is None:
             return UNAVAILABLE_COLOR, "Indisponible", status
-        color = RISK_SCORE_COLORS.get(sc, UNAVAILABLE_COLOR)
         niveau = _clean_str(record.get("niveau")) or ""
-        return color, f"{sc}/9 ({niveau})", status
+        # Score affiché 0-100 via le point d'accès unique (D-021) ; repli historique sinon.
+        couleur_score = _couleur_score(record)
+        libelle = _libelle_score(record)
+        return (
+            couleur_score or RISK_SCORE_COLORS.get(sc, UNAVAILABLE_COLOR),
+            libelle or f"{sc}/9 ({niveau})",
+            status,
+        )
 
     if layer_id == "operational_alert":
         sc = _clean_int(record.get("score"))

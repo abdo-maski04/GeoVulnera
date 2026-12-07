@@ -18,6 +18,19 @@ from matplotlib.patches import Polygon as MplPolygon
 from weather_data_loader import RISK_SCORE_COLORS, UNAVAILABLE_COLOR
 
 
+def _libelle_score_row(row) -> str:
+    """Libellé du score affiché (D-021) : « 87,3/100 (rouge) », jamais « x/9 »."""
+    try:
+        from score_provider import libelle_score
+
+        return libelle_score(row)
+    except Exception:
+        score = row.get("score")
+        if score is None or pd.isna(score):
+            return "Indisp."
+        return f"{int(score)}/9"
+
+
 def _fmt_num(val: Any, suffix: str = "", digits: int = 1) -> str:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return "Indisp."
@@ -107,10 +120,10 @@ def generate_weather_pdf_report(
                 ["Communes couvertes", f"{kpis.get('covered_communes', 0)} / {kpis.get('total_communes', 146)}",
                  "Pluie moyenne prévue", _fmt_num(kpis.get("avg_precip_mm"), " mm", 2)],
                 ["Tmax moyenne prévue", _fmt_num(kpis.get("avg_tmax_c"), " °C", 1),
-                 "Communes en alerte (score ≥ 3)", _fmt_num(kpis.get("alerted_communes"), "", 0)],
+                 "Communes en alerte (dépassement P90)", _fmt_num(kpis.get("alerted_communes"), "", 0)],
                 ["Dépassements P65 / P80 / P90",
                  f"{kpis.get('p65_exceedances', 0)} / {kpis.get('p80_exceedances', 0)} / {kpis.get('p90_exceedances', 0)}",
-                 "Population rouge (DATA_AVAILABLE)", _fmt_num(kpis.get("exposed_population_rouge"), " hab.", 0)],
+                 "Population des communes rouges", _fmt_num(kpis.get("exposed_population_rouge"), " hab.", 0)],
                 ["Données insuffisantes / indisp.",
                  f"{kpis.get('insufficient_communes', 0)} / {kpis.get('unavailable_communes', 0)}",
                  "Recoupement zones inondables ABHL", f"{spatial_summary.get('flood_overlap_count', 0)} communes"],
@@ -165,7 +178,7 @@ def generate_weather_pdf_report(
                         str(row.get("province") or ""),
                         _fmt_num(row.get("precip_mm"), "", 1),
                         _fmt_num(row.get("tmax_c"), "", 1),
-                        _fmt_num(row.get("score"), "/9", 0) if pd.notna(row.get("score")) else "Indisp.",
+                        _libelle_score_row(row),
                         str(row.get("niveau") or row.get("data_status") or ""),
                         "Oui" if row.get("flood_zone_overlap") else "Non",
                     ])

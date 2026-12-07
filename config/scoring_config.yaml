@@ -23,3 +23,24 @@ couleurs:
   orange: [3, 4]
   rouge: [6, 9]
   # Pour rendre le rouge plus rare, mettre rouge: [9] (voir D-014).
+
+# ---------------------------------------------------------------------------
+# Score global de vulnérabilité 0–100 (D-021, D-022)
+# Ajouté À CÔTÉ du score historique `danger × classe_trajet` (qui n'est pas
+# modifié) : voir src/tta_risk/scoring/score_global.py.
+# ---------------------------------------------------------------------------
+score_global:
+  actif: true                 # true  -> l'application affiche score_global
+                              # false -> elle réaffiche le score historique (retour arrière)
+  alpha: 0.40                 # poids de l'accessibilité dans la modulation
+  plancher: 0.60              # vigilance minimale sous aléa maximal (1 - alpha)
+  mode_danger: strict         # strict : un danger manquant => score NULL (jamais 0)
+                              # partiel : on utilise le danger disponible (ligne étiquetée)
+  bornes_accessibilite:
+    temps_min_reference: 1.0      # minutes, ORS v2 (commune la plus proche)
+    temps_max_reference: 120.2    # minutes, ORS v2 (Tamorot)
+  arrondi: 2                  # obligatoire : 100 * (1/3) * 0.60 = 19.999999999999996
+  couleurs:                   # bornes basses ; le reste est la classe supérieure
+    jaune: 25                 # S <  25           -> vert
+    orange: 50                # 25 <= S < 50      -> jaune
+    rouge: 85                 # 50 <= S < 85      -> orange ; S >= 85 -> rouge
