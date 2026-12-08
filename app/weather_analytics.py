@@ -272,9 +272,18 @@ def build_date_commune_dataframe(
         r_p65 = _clean_float(rec.get("rain_p65")) if rec else None
         r_p80 = _clean_float(rec.get("rain_p80")) if rec else None
         r_p90 = _clean_float(rec.get("rain_p90")) if rec else None
+        r3_p65 = _clean_float(rec.get("rain_3d_p65")) if rec else None
+        r3_p80 = _clean_float(rec.get("rain_3d_p80")) if rec else None
+        r3_p90 = _clean_float(rec.get("rain_3d_p90")) if rec else None
         h_p65 = _clean_float(rec.get("heat_p65")) if rec else None
         h_p80 = _clean_float(rec.get("heat_p80")) if rec else None
         h_p90 = _clean_float(rec.get("heat_p90")) if rec else None
+        a_h80 = _clean_float(rec.get("ann_heat_p80")) if rec else None
+        a_h90 = _clean_float(rec.get("ann_heat_p90")) if rec else None
+        a_h95 = _clean_float(rec.get("ann_heat_p95")) if rec else None
+        eff_h65 = max(h_p65, a_h80) if (h_p65 is not None and a_h80 is not None) else h_p65
+        eff_h80 = max(h_p80, a_h90) if (h_p80 is not None and a_h90 is not None) else h_p80
+        eff_h90 = max(h_p90, a_h95) if (h_p90 is not None and a_h95 is not None) else h_p90
 
         rain_level = _clean_int(rec.get("rain_level")) if rec else None
         heat_level = _clean_int(rec.get("heat_level")) if rec else None
@@ -314,15 +323,26 @@ def build_date_commune_dataframe(
         )
 
         rain_tier, rain_thr_val = _exceedance_tier(precip_mm, r_p65, r_p80, r_p90)
-        heat_tier, heat_thr_val = _exceedance_tier(tmax_c, h_p65, h_p80, h_p90)
+        heat_tier, heat_thr_val = _exceedance_tier(tmax_c, eff_h65, eff_h80, eff_h90)
 
         flood_overlap = bool(sp.get("flood_zone_overlap"))
         hydro_overlap = bool(sp.get("hydro_river_overlap"))
 
         is_available = data_status == "DATA_AVAILABLE" and score is not None
-        is_alerted = bool(is_available and score >= 3)
-        rain_exceeded = rain_tier in ("P65", "P80", "P90")
-        heat_exceeded = heat_tier in ("P65", "P80", "P90")
+        has_persisted_v3 = rec is not None and _clean_float(rec.get("score_global")) is not None
+        has_separated_wx = rain_status is not None or heat_status is not None
+        if has_persisted_v3 or has_separated_wx:
+            is_alerted = bool(score_global_val is not None and niveau_global_val in {"jaune", "orange", "rouge"})
+        else:
+            is_alerted = bool(is_available and score >= 3)
+        if rain_status is not None:
+            rain_exceeded = bool(rain_status == "DATA_AVAILABLE" and rain_danger_score is not None and rain_danger_score >= 1)
+        else:
+            rain_exceeded = rain_tier in ("P65", "P80", "P90")
+        if heat_status is not None:
+            heat_exceeded = bool(heat_status == "DATA_AVAILABLE" and heat_danger_score is not None and heat_danger_score >= 1)
+        else:
+            heat_exceeded = heat_tier in ("P65", "P80", "P90")
 
         is_hotspot = bool(
             (is_available and score >= 4)
@@ -349,9 +369,18 @@ def build_date_commune_dataframe(
                 "rain_p65": r_p65,
                 "rain_p80": r_p80,
                 "rain_p90": r_p90,
+                "rain_3d_p65": r3_p65,
+                "rain_3d_p80": r3_p80,
+                "rain_3d_p90": r3_p90,
                 "heat_p65": h_p65,
                 "heat_p80": h_p80,
                 "heat_p90": h_p90,
+                "ann_heat_p80": a_h80,
+                "ann_heat_p90": a_h90,
+                "ann_heat_p95": a_h95,
+                "eff_heat_p65": eff_h65,
+                "eff_heat_p80": eff_h80,
+                "eff_heat_p90": eff_h90,
                 "rain_level": rain_level,
                 "heat_level": heat_level,
                 "rain_danger_score": rain_danger_score,
@@ -447,38 +476,49 @@ def compute_weather_kpis(
         ((df_date["precip_mm"].notna()) & (df_date["rain_p90"].notna()) & (df_date["precip_mm"] >= df_date["rain_p90"])).sum()
     )
 
+    h65_col = "eff_heat_p65" if "eff_heat_p65" in df_date.columns and df_date["eff_heat_p65"].notna().any() else "heat_p65"
+    h80_col = "eff_heat_p80" if "eff_heat_p80" in df_date.columns and df_date["eff_heat_p80"].notna().any() else "heat_p80"
+    h90_col = "eff_heat_p90" if "eff_heat_p90" in df_date.columns and df_date["eff_heat_p90"].notna().any() else "heat_p90"
+
     heat_p65 = int(
-        ((df_date["tmax_c"].notna()) & (df_date["heat_p65"].notna()) & (df_date["tmax_c"] >= df_date["heat_p65"])).sum()
+        ((df_date["tmax_c"].notna()) & (df_date[h65_col].notna()) & (df_date["tmax_c"] >= df_date[h65_col])).sum()
     )
     heat_p80 = int(
-        ((df_date["tmax_c"].notna()) & (df_date["heat_p80"].notna()) & (df_date["tmax_c"] >= df_date["heat_p80"])).sum()
+        ((df_date["tmax_c"].notna()) & (df_date[h80_col].notna()) & (df_date["tmax_c"] >= df_date[h80_col])).sum()
     )
     heat_p90 = int(
-        ((df_date["tmax_c"].notna()) & (df_date["heat_p90"].notna()) & (df_date["tmax_c"] >= df_date["heat_p90"])).sum()
+        ((df_date["tmax_c"].notna()) & (df_date[h90_col].notna()) & (df_date["tmax_c"] >= df_date[h90_col])).sum()
     )
 
     any_p65 = int(
         (
             ((df_date["precip_mm"].notna()) & (df_date["rain_p65"].notna()) & (df_date["precip_mm"] >= df_date["rain_p65"]))
-            | ((df_date["tmax_c"].notna()) & (df_date["heat_p65"].notna()) & (df_date["tmax_c"] >= df_date["heat_p65"]))
+            | ((df_date["tmax_c"].notna()) & (df_date[h65_col].notna()) & (df_date["tmax_c"] >= df_date[h65_col]))
         ).sum()
     )
     any_p80 = int(
         (
             ((df_date["precip_mm"].notna()) & (df_date["rain_p80"].notna()) & (df_date["precip_mm"] >= df_date["rain_p80"]))
-            | ((df_date["tmax_c"].notna()) & (df_date["heat_p80"].notna()) & (df_date["tmax_c"] >= df_date["heat_p80"]))
+            | ((df_date["tmax_c"].notna()) & (df_date[h80_col].notna()) & (df_date["tmax_c"] >= df_date[h80_col]))
         ).sum()
     )
     any_p90 = int(
         (
             ((df_date["precip_mm"].notna()) & (df_date["rain_p90"].notna()) & (df_date["precip_mm"] >= df_date["rain_p90"]))
-            | ((df_date["tmax_c"].notna()) & (df_date["heat_p90"].notna()) & (df_date["tmax_c"] >= df_date["heat_p90"]))
+            | ((df_date["tmax_c"].notna()) & (df_date[h90_col].notna()) & (df_date["tmax_c"] >= df_date[h90_col]))
         ).sum()
     )
 
     alerted_count = int(df_date["is_alerted"].sum()) if avail_count > 0 else (0 if covered > 0 else None)
 
-    rouge_pop_series = df_date.loc[avail_mask & (df_date["niveau"] == "rouge"), "population_2024"].dropna()
+    has_sep_wx = (
+        ("rain_status" in df_date.columns and df_date["rain_status"].notna().any())
+        or ("heat_status" in df_date.columns and df_date["heat_status"].notna().any())
+    )
+    if has_sep_wx and "niveau_global" in df_date.columns and df_date["score_global"].notna().any():
+        rouge_pop_series = df_date.loc[df_date["niveau_global"] == "rouge", "population_2024"].dropna()
+    else:
+        rouge_pop_series = df_date.loc[avail_mask & (df_date["niveau"] == "rouge"), "population_2024"].dropna()
     alert_pop_series = df_date.loc[df_date["is_alerted"], "population_2024"].dropna()
     exposed_pop_rouge = int(rouge_pop_series.sum()) if avail_count > 0 else None
     alerted_pop = int(alert_pop_series.sum()) if avail_count > 0 else None
@@ -537,10 +577,13 @@ def compute_distributions_and_top10(df_date: pd.DataFrame) -> dict[str, Any]:
         if temp_counts.get(label, 0) > 0
     ]
 
+    h65_c = "eff_heat_p65" if "eff_heat_p65" in df_date.columns and df_date["eff_heat_p65"].notna().any() else "heat_p65"
+    h80_c = "eff_heat_p80" if "eff_heat_p80" in df_date.columns and df_date["eff_heat_p80"].notna().any() else "heat_p80"
+    h90_c = "eff_heat_p90" if "eff_heat_p90" in df_date.columns and df_date["eff_heat_p90"].notna().any() else "heat_p90"
     threshold_rows = []
     for hazard, val_col, p65_col, p80_col, p90_col in (
         ("Pluie (mm)", "precip_mm", "rain_p65", "rain_p80", "rain_p90"),
-        ("Chaleur (°C)", "tmax_c", "heat_p65", "heat_p80", "heat_p90"),
+        ("Chaleur (°C)", "tmax_c", h65_c, h80_c, h90_c),
     ):
         sub = df_date.dropna(subset=[val_col, p65_col, p80_col, p90_col])
         threshold_rows.append(
@@ -815,7 +858,7 @@ def build_alert_center_rows(
 
     for _, row in df_date.iterrows():
         target = row.get("target_date") or selected_date
-        if row.get("rain_exceeded"):
+        if row.get("rain_exceeded") and row.get("rain_exceedance_tier") in tier_rank:
             tier = str(row["rain_exceedance_tier"])
             alerts.append(
                 {
@@ -823,16 +866,18 @@ def build_alert_center_rows(
                     "commune": row["name_fr"],
                     "province": row["province"],
                     "phénomène": "Pluie",
-                    "valeur_prévue": f"{row['precip_mm']:.1f} mm",
-                    "seuil_référence": f"{tier} ({row['rain_exceedance_threshold']:.1f} mm)",
+                    "valeur_prévue": f"{row['precip_mm']:.1f} mm" if pd.notna(row.get("precip_mm")) else "—",
+                    "seuil_référence": f"{tier} ({row['rain_exceedance_threshold']:.1f} mm)"
+                    if pd.notna(row.get("rain_exceedance_threshold"))
+                    else "Seuil pluie",
                     "date_cible": target,
                     "niveau_alerte": tier_label[tier],
-                    "niveau_risque": row.get("niveau") or row.get("data_status"),
-                    "score": row.get("score"),
+                    "niveau_risque": row.get("niveau_global") or row.get("niveau") or row.get("data_status"),
+                    "score": row.get("score_global") if pd.notna(row.get("score_global")) else row.get("score"),
                     "_priority": 10 + tier_rank[tier],
                 }
             )
-        if row.get("heat_exceeded"):
+        if row.get("heat_exceeded") and row.get("heat_exceedance_tier") in tier_rank:
             tier = str(row["heat_exceedance_tier"])
             alerts.append(
                 {
@@ -840,33 +885,33 @@ def build_alert_center_rows(
                     "commune": row["name_fr"],
                     "province": row["province"],
                     "phénomène": "Chaleur",
-                    "valeur_prévue": f"{row['tmax_c']:.1f} °C",
-                    "seuil_référence": f"{tier} ({row['heat_exceedance_threshold']:.1f} °C)",
+                    "valeur_prévue": f"{row['tmax_c']:.1f} °C" if pd.notna(row.get("tmax_c")) else "—",
+                    "seuil_référence": f"{tier} ({row['heat_exceedance_threshold']:.1f} °C)"
+                    if pd.notna(row.get("heat_exceedance_threshold"))
+                    else "Seuil chaleur",
                     "date_cible": target,
                     "niveau_alerte": tier_label[tier],
-                    "niveau_risque": row.get("niveau") or row.get("data_status"),
-                    "score": row.get("score"),
+                    "niveau_risque": row.get("niveau_global") or row.get("niveau") or row.get("data_status"),
+                    "score": row.get("score_global") if pd.notna(row.get("score_global")) else row.get("score"),
                     "_priority": 10 + tier_rank[tier],
                 }
             )
         if row.get("is_alerted") and not row.get("rain_exceeded") and not row.get("heat_exceeded"):
-            sc = row.get("score")
+            sc = row.get("score_global") if pd.notna(row.get("score_global")) else row.get("score")
+            niv_eff = row.get("niveau_global") or row.get("niveau")
             alerts.append(
                 {
                     "commune_code": row["commune_code"],
                     "commune": row["name_fr"],
                     "province": row["province"],
                     "phénomène": "Risque combiné",
-                    "valeur_prévue": (
-                        f"Score {_libelle_score_row(row)} "
-                        f"(Danger {row.get('danger')}, Trajet Cl.{row.get('classe_trajet')})"
-                    ),
-                    "seuil_référence": "Score ≥ 3",
+                    "valeur_prévue": f"Score {_libelle_score_row(row)}",
+                    "seuil_référence": "Score ≥ 25/100" if pd.notna(row.get("score_global")) else "Score ≥ 3",
                     "date_cible": target,
-                    "niveau_alerte": str(row.get("niveau") or "alerte").upper(),
-                    "niveau_risque": row.get("niveau"),
+                    "niveau_alerte": str(niv_eff or "alerte").upper(),
+                    "niveau_risque": niv_eff,
                     "score": sc,
-                    "_priority": int(sc or 0),
+                    "_priority": int(round(float(sc or 0))),
                 }
             )
 
@@ -1227,16 +1272,19 @@ def filter_and_sort_communes_df(
         out = out[out["milieu"] == milieu]
     if data_status != "Tous":
         out = out[out["data_status"] == data_status]
+    v3_active = "score_global" in out.columns and bool(out["score_global"].notna().any())
     if risk_level != "Tous":
-        out = out[out["niveau"] == risk_level]
+        lvl_col = "niveau_global" if v3_active else "niveau"
+        out = out[out[lvl_col] == risk_level]
     if abhl_only:
         out = out[out["flood_zone_overlap"]]
 
+    sc_col = "score_global" if v3_active else "score"
     sort_specs: dict[str, tuple[list[str], list[bool]]] = {
-        "score_desc": (["score", "danger", "precip_mm", "name_fr"], [False, False, False, True]),
-        "precip_desc": (["precip_mm", "score", "name_fr"], [False, False, True]),
-        "tmax_desc": (["tmax_c", "score", "name_fr"], [False, False, True]),
-        "temps_desc": (["temps_min", "score", "name_fr"], [False, False, True]),
+        "score_desc": ([sc_col, "danger", "precip_mm", "name_fr"], [False, False, False, True]),
+        "precip_desc": (["precip_mm", sc_col, "name_fr"], [False, False, True]),
+        "tmax_desc": (["tmax_c", sc_col, "name_fr"], [False, False, True]),
+        "temps_desc": (["temps_min", sc_col, "name_fr"], [False, False, True]),
         "name_asc": (["name_fr"], [True]),
     }
     cols, asc = sort_specs.get(sort_by, sort_specs["score_desc"])

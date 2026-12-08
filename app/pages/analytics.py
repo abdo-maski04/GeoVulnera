@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from components.header import page_header
 from components.kpi_card import kpi_row
+from components.perf import rerun_app, rerun_fragment, run_fragment
 from components.states import empty_state, unavailable_state
 from config.settings import REGION_NAME
 from config.theme import COLORS, THEME
@@ -1730,7 +1731,7 @@ def render_commune_details(communes: list[dict], commune_geojson: dict, faciliti
                     if isinstance(f.get("lat"), (int, float))
                     and isinstance(f.get("lon"), (int, float))
                 ]
-                folium_map = get_initial_map(base_map="hybrid", add_tile_layers=True)
+                folium_map = get_initial_map(base_map="standard", add_tile_layers=True)
                 build_commune_layer(
                     [selected_row],
                     commune_geojson,
@@ -2160,7 +2161,7 @@ def _build_alerts_command_rows(
 
     dataset = get_global_risk_dataset()
     pg_status = str(dataset.get("pg_status") or "DB_UNAVAILABLE")
-    available_dates = list(dataset.get("available_dates") or [])
+    available_dates = list(dataset.get("dates") or dataset.get("available_dates") or [])
     active_date = available_dates[0] if available_dates else None
     risk_df = build_global_risk_table(dataset, active_date)
 
@@ -2190,16 +2191,34 @@ def _build_alerts_command_rows(
         pop_int = int(pop_val) if pd.notna(pop_val) else 0
 
         data_status = str(r.get("data_status") or "DATA_UNAVAILABLE")
+        r_st = r.get("rain_status")
+        h_st = r.get("heat_status")
+        r_st_ok = pd.notna(r_st) and str(r_st).strip() not in {"", "None", "nan"}
+        h_st_ok = pd.notna(h_st) and str(h_st).strip() not in {"", "None", "nan"}
+        rain_lvl = (
+            int(r["rain_danger_score"])
+            if r_st_ok and str(r_st) == "DATA_AVAILABLE" and pd.notna(r.get("rain_danger_score"))
+            else (None if r_st_ok else (int(r["rain_level"]) if pd.notna(r.get("rain_level")) else None))
+        )
+        heat_lvl = (
+            int(r["heat_danger_score"])
+            if h_st_ok and str(h_st) == "DATA_AVAILABLE" and pd.notna(r.get("heat_danger_score"))
+            else (None if h_st_ok else (int(r["heat_level"]) if pd.notna(r.get("heat_level")) else None))
+        )
+        score_v3 = float(r["score_global"]) if pd.notna(r.get("score_global")) else None
         score = int(r["score"]) if data_status == "DATA_AVAILABLE" and pd.notna(r.get("score")) else None
-        danger = int(r["danger"]) if data_status == "DATA_AVAILABLE" and pd.notna(r.get("danger")) else None
-        rain_lvl = int(r["rain_level"]) if pd.notna(r.get("rain_level")) else None
-        heat_lvl = int(r["heat_level"]) if pd.notna(r.get("heat_level")) else None
+        danger_legacy = int(r["danger"]) if data_status == "DATA_AVAILABLE" and pd.notna(r.get("danger")) else None
+        danger = max((v for v in (rain_lvl, heat_lvl) if v is not None), default=danger_legacy) if (r_st_ok or h_st_ok) else danger_legacy
         precip = float(r["precip_mm"]) if pd.notna(r.get("precip_mm")) else None
         tmax = float(r["tmax_c"]) if pd.notna(r.get("tmax_c")) else None
         rain_p80 = float(r["rain_p80"]) if pd.notna(r.get("rain_p80")) else None
         rain_p90 = float(r["rain_p90"]) if pd.notna(r.get("rain_p90")) else None
         heat_p80 = float(r["heat_p80"]) if pd.notna(r.get("heat_p80")) else None
         heat_p90 = float(r["heat_p90"]) if pd.notna(r.get("heat_p90")) else None
+        ann_h90 = float(r["ann_heat_p90"]) if pd.notna(r.get("ann_heat_p90")) else None
+        ann_h95 = float(r["ann_heat_p95"]) if pd.notna(r.get("ann_heat_p95")) else None
+        eff_h80 = max(heat_p80, ann_h90) if (heat_p80 is not None and ann_h90 is not None) else heat_p80
+        eff_h90 = max(heat_p90, ann_h95) if (heat_p90 is not None and ann_h95 is not None) else heat_p90
         temps_min = float(r["temps_min"]) if pd.notna(r.get("temps_min")) else None
         hospital_name = str(r.get("hospital_name") or "")
 
@@ -2213,7 +2232,7 @@ def _build_alerts_command_rows(
         cause_keys: set[str] = set()
         metrics_parts: list[str] = []
 
-        if score is not None:
+        if score_v3 is not None or score is not None:
             _score_txt = _score_affiche_texte(r)
             metrics_parts.append(f"Score {_score_txt}" if _score_txt is not None else f"Score {score}/9")
 
@@ -2221,36 +2240,36 @@ def _build_alerts_command_rows(
         rain_triggered = False
         if pg_status in {"CONNECTED", "RISK_EMPTY_FORECAST_ONLY"}:
             if (rain_lvl is not None and rain_lvl >= 3) or (
-                precip is not None and rain_p90 is not None and precip >= rain_p90
+                not r_st_ok and rain_lvl is None and precip is not None and rain_p90 is not None and precip >= rain_p90
             ):
                 rain_triggered = True
                 cause_tags.append({"label": "Pluie P90", "bg": "#E0F2FE", "fg": "#0369A1"})
             elif (rain_lvl is not None and rain_lvl == 2) or (
-                precip is not None and rain_p80 is not None and precip >= rain_p80
+                not r_st_ok and rain_lvl is None and precip is not None and rain_p80 is not None and precip >= rain_p80
             ):
                 rain_triggered = True
                 cause_tags.append({"label": "Pluie P80", "bg": "#E0F2FE", "fg": "#0369A1"})
         if rain_triggered:
             cause_keys.add("Pluie / Inondation")
-        if precip is not None and (rain_triggered or score is not None):
+        if precip is not None and (rain_triggered or score_v3 is not None or score is not None):
             metrics_parts.append(f"Pluie {precip:.1f} mm")
 
-        # 2. Chaleur / Canicule (données live uniquement)
+        # 2. Chaleur / Canicule (données live uniquement, avec plancher annuel si présent)
         heat_triggered = False
         if pg_status in {"CONNECTED", "RISK_EMPTY_FORECAST_ONLY"}:
             if (heat_lvl is not None and heat_lvl >= 3) or (
-                tmax is not None and heat_p90 is not None and tmax >= heat_p90
+                not h_st_ok and heat_lvl is None and tmax is not None and eff_h90 is not None and tmax >= eff_h90
             ):
                 heat_triggered = True
                 cause_tags.append({"label": "Chaleur P90", "bg": "#FFEDD5", "fg": "#C2410C"})
             elif (heat_lvl is not None and heat_lvl == 2) or (
-                tmax is not None and heat_p80 is not None and tmax >= heat_p80
+                not h_st_ok and heat_lvl is None and tmax is not None and eff_h80 is not None and tmax >= eff_h80
             ):
                 heat_triggered = True
                 cause_tags.append({"label": "Chaleur P80", "bg": "#FFEDD5", "fg": "#C2410C"})
         if heat_triggered:
             cause_keys.add("Chaleur / Canicule")
-        if tmax is not None and (heat_triggered or score is not None):
+        if tmax is not None and (heat_triggered or score_v3 is not None or score is not None):
             metrics_parts.append(f"Tmax {tmax:.1f} °C")
 
         # 3. Accessibilité routière ORS v2
@@ -2275,15 +2294,22 @@ def _build_alerts_command_rows(
             cause_tags.append({"label": "Surcharge soins primaires", "bg": "#F1F5F9", "fg": "#334155"})
             metrics_parts.append(f"{off_count} struct. ({int(pop_per_off):,} hab./struct.)".replace(",", " "))
 
-        if not cause_tags and score is not None and score >= 3:
+        if not cause_tags and ((score_v3 is not None and score_v3 >= 25.0) or (score_v3 is None and score is not None and score >= 3)):
             dominant_txt = str(r.get("raison") or r.get("dominant") or "Risque combiné")
             cause_tags.append({"label": dominant_txt, "bg": "#F1F5F9", "fg": "#334155"})
 
         if not cause_tags:
             continue
 
-        # Détermination stricte de la sévérité (live PostgreSQL si dispo, sinon structurelle réelle)
-        if score is not None:
+        # Détermination stricte de la sévérité (V3 prioritaire, sinon historique 0-9 / structurel)
+        if score_v3 is not None:
+            if score_v3 >= 85.0 or (temps_min is not None and temps_min > 60.0 and danger is not None and danger >= 2):
+                sev_key, sev_label, sev_rank = ("Critique (Rouge)", "CRITIQUE", 1)
+            elif score_v3 >= 50.0 or rain_triggered or heat_triggered or (temps_min is not None and temps_min > 60.0):
+                sev_key, sev_label, sev_rank = ("Élevé (Orange)", "ÉLEVÉ", 2)
+            else:
+                sev_key, sev_label, sev_rank = ("Modéré (Jaune)", "MODÉRÉ", 3)
+        elif score is not None:
             if score >= 6 or (temps_min is not None and temps_min > 60.0 and danger is not None and danger >= 2):
                 sev_key, sev_label, sev_rank = ("Critique (Rouge)", "CRITIQUE", 1)
             elif score >= 3 or rain_triggered or heat_triggered or (temps_min is not None and temps_min > 60.0):
@@ -2312,7 +2338,7 @@ def _build_alerts_command_rows(
             "metrics_text": " · ".join(metrics_parts) if metrics_parts else "Données vérifiées",
             "hospital_name": hospital_name,
             "temps_min": temps_min,
-            "score": score,
+            "score": score_v3 if score_v3 is not None else score,
             "off_count": off_count,
             "osm_count": osm_count,
         })
@@ -2447,328 +2473,331 @@ def render_alerts(communes: list[dict], facilities: list[dict]) -> None:
         unsafe_allow_html=True,
     )
 
-    # Barre de filtres interactive (4 colonnes)
-    with st.container(border=True, key="alerts-filters-card"):
-        st.markdown(
-            "<div class='tta-alerts-card-title'>"
-            "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
-            "stroke-linecap='round' stroke-linejoin='round'><path d='M4 5h16l-6.5 7.5V19l-3 1v-7.5L4 5Z'/></svg>"
-            "Filtres d'alertes et facteurs déclencheurs</div>",
-            unsafe_allow_html=True,
-        )
-        f1, f2, f3, f4 = st.columns(4, gap="medium")
-        with f1:
-            selected_severity = st.selectbox(
-                "Sévérité",
-                ["Toutes", "Critique (Rouge)", "Élevé (Orange)", "Modéré (Jaune)"],
-                key="alerts_filter_severity",
-            )
-        with f2:
-            selected_cause = st.selectbox(
-                "Facteur / Cause",
-                [
-                    "Tous les facteurs",
-                    "Pluie / Inondation",
-                    "Chaleur / Canicule",
-                    "Trajet hôpital > 45 min",
-                    "Déficit soins primaires",
-                ],
-                key="alerts_filter_cause",
-            )
-        with f3:
-            provinces = ["Toutes les provinces"] + sorted(
-                {str(r["province"]) for r in all_rows}
-                | {str(c.get("province") or "") for c in communes if c.get("province")}
-            )
-            selected_province = st.selectbox("Province", provinces, key="alerts_filter_province")
-        with f4:
-            search_query = st.text_input(
-                "Rechercher une commune",
-                placeholder="Nom ou code HCP...",
-                key="alerts_filter_search",
-            ).strip()
-
-    filtered_rows = []
-    search_norm = _normalize_commune_name(search_query) if search_query else ""
-    for row in all_rows:
-        if selected_severity != "Toutes" and row["severity_key"] != selected_severity:
-            continue
-        if selected_cause != "Tous les facteurs" and selected_cause not in row["cause_keys"]:
-            continue
-        if selected_province != "Toutes les provinces" and row["province"] != selected_province:
-            continue
-        if search_norm:
-            hay_name = _normalize_commune_name(row["commune"])
-            hay_code = str(row["commune_code"]).casefold()
-            if search_norm not in hay_name and search_query.casefold() not in hay_code:
-                continue
-        filtered_rows.append(row)
-
-    total_alerts = len(filtered_rows)
-    crit_rows = [r for r in filtered_rows if r["severity_key"] == "Critique (Rouge)"]
-    high_rows = [r for r in filtered_rows if r["severity_key"] == "Élevé (Orange)"]
-    mod_rows = [r for r in filtered_rows if r["severity_key"] == "Modéré (Jaune)"]
-
-    cause_counter: Counter[str] = Counter()
-    cause_pop: defaultdict[str, int] = defaultdict(int)
-    for r in filtered_rows:
-        for ck in r["cause_keys"]:
-            cause_counter[ck] += 1
-            cause_pop[ck] += int(r.get("population_2024") or 0)
-
-    cause_short_names = {
-        "Trajet hôpital > 45 min": "Éloignement routier",
-        "Pluie / Inondation": "Danger Pluie",
-        "Chaleur / Canicule": "Danger Chaleur",
-        "Déficit soins primaires": "Déficit soins primaires",
-    }
-    if cause_counter:
-        dom_key, dom_count = cause_counter.most_common(1)[0]
-        dom_label = cause_short_names.get(dom_key, dom_key)
-        dom_pop = f"{cause_pop[dom_key]:,}".replace(",", " ")
-        dom_sub = f"{dom_count} communes · {dom_pop} hab. exposés"
-    else:
-        dom_label = "Aucune alerte"
-        dom_sub = "Aucun dépassement selon les filtres"
-
-    crit_pop = sum(int(r.get("population_2024") or 0) for r in crit_rows)
-    high_pop = sum(int(r.get("population_2024") or 0) for r in high_rows)
-
-    # Row 1 — 4 KPI Cards avec bordure supérieure colorée
-    kpi_specs = [
-        {
-            "title": "Alertes Actives Totales",
-            "val": f"{total_alerts}",
-            "sub": f"Sur {meta['total_communes']} communes TTA analysées",
-            "border": "#0D5C75",
-            "bg": "#CCFBF1",
-            "fg": "#0D5C75",
-            "svg": "<path d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/><path d='M13.73 21a2 2 0 0 1-3.46 0'/>",
-        },
-        {
-            "title": "Alertes Critiques (Niveau Rouge)",
-            "val": f"{len(crit_rows)}",
-            "sub": f"{crit_pop:,}".replace(",", " ") + " hab. en priorité immédiate",
-            "border": "#DC2626",
-            "bg": "#FEE2E2",
-            "fg": "#DC2626",
-            "svg": "<path d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/><path d='M12 9v4m0 4h.01'/>",
-        },
-        {
-            "title": "Alertes Élevées (Niveau Orange)",
-            "val": f"{len(high_rows)}",
-            "sub": f"{high_pop:,}".replace(",", " ") + f" hab. · {len(mod_rows)} modérée(s)",
-            "border": "#EA580C",
-            "bg": "#FFEDD5",
-            "fg": "#EA580C",
-            "svg": "<circle cx='12' cy='12' r='9'/><path d='M12 8v4m0 4h.01'/>",
-        },
-        {
-            "title": "Facteur Déclencheur Dominant",
-            "val": dom_label,
-            "sub": dom_sub,
-            "border": "#14B8A6",
-            "bg": "#CCFBF1",
-            "fg": "#0F766E",
-            "svg": "<path d='M3 3v18h18'/><path d='M18 17V9M13 17V5M8 17v-3'/>",
-        },
-    ]
-    k_cols = st.columns(4, gap="medium")
-    for col, spec in zip(k_cols, kpi_specs, strict=True):
-        with col:
+    def _render_alerts_interactive_workspace() -> None:
+        # Barre de filtres interactive (4 colonnes)
+        with st.container(border=True, key="alerts-filters-card"):
             st.markdown(
-                f"<div class='tta-alerts-kpi' style='border-top:4px solid {spec['border']};'>"
-                "<div class='tta-alerts-kpi-top'>"
-                f"<p class='tta-alerts-kpi-label'>{html.escape(spec['title'])}</p>"
-                f"<div class='tta-alerts-kpi-icon' style='background:{spec['bg']};color:{spec['fg']};'>"
-                f"<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' "
-                f"stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{spec['svg']}</svg>"
-                "</div></div>"
-                f"<div class='tta-alerts-kpi-val'>{html.escape(spec['val'])}</div>"
-                f"<p class='tta-alerts-kpi-sub'>{html.escape(spec['sub'])}</p>"
+                "<div class='tta-alerts-card-title'>"
+                "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
+                "stroke-linecap='round' stroke-linejoin='round'><path d='M4 5h16l-6.5 7.5V19l-3 1v-7.5L4 5Z'/></svg>"
+                "Filtres d'alertes et facteurs déclencheurs</div>",
+                unsafe_allow_html=True,
+            )
+            f1, f2, f3, f4 = st.columns(4, gap="medium")
+            with f1:
+                selected_severity = st.selectbox(
+                    "Sévérité",
+                    ["Toutes", "Critique (Rouge)", "Élevé (Orange)", "Modéré (Jaune)"],
+                    key="alerts_filter_severity",
+                )
+            with f2:
+                selected_cause = st.selectbox(
+                    "Facteur / Cause",
+                    [
+                        "Tous les facteurs",
+                        "Pluie / Inondation",
+                        "Chaleur / Canicule",
+                        "Trajet hôpital > 45 min",
+                        "Déficit soins primaires",
+                    ],
+                    key="alerts_filter_cause",
+                )
+            with f3:
+                provinces = ["Toutes les provinces"] + sorted(
+                    {str(r["province"]) for r in all_rows}
+                    | {str(c.get("province") or "") for c in communes if c.get("province")}
+                )
+                selected_province = st.selectbox("Province", provinces, key="alerts_filter_province")
+            with f4:
+                search_query = st.text_input(
+                    "Rechercher une commune",
+                    placeholder="Nom ou code HCP...",
+                    key="alerts_filter_search",
+                ).strip()
+
+        filtered_rows = []
+        search_norm = _normalize_commune_name(search_query) if search_query else ""
+        for row in all_rows:
+            if selected_severity != "Toutes" and row["severity_key"] != selected_severity:
+                continue
+            if selected_cause != "Tous les facteurs" and selected_cause not in row["cause_keys"]:
+                continue
+            if selected_province != "Toutes les provinces" and row["province"] != selected_province:
+                continue
+            if search_norm:
+                hay_name = _normalize_commune_name(row["commune"])
+                hay_code = str(row["commune_code"]).casefold()
+                if search_norm not in hay_name and search_query.casefold() not in hay_code:
+                    continue
+            filtered_rows.append(row)
+
+        total_alerts = len(filtered_rows)
+        crit_rows = [r for r in filtered_rows if r["severity_key"] == "Critique (Rouge)"]
+        high_rows = [r for r in filtered_rows if r["severity_key"] == "Élevé (Orange)"]
+        mod_rows = [r for r in filtered_rows if r["severity_key"] == "Modéré (Jaune)"]
+
+        cause_counter: Counter[str] = Counter()
+        cause_pop: defaultdict[str, int] = defaultdict(int)
+        for r in filtered_rows:
+            for ck in r["cause_keys"]:
+                cause_counter[ck] += 1
+                cause_pop[ck] += int(r.get("population_2024") or 0)
+
+        cause_short_names = {
+            "Trajet hôpital > 45 min": "Éloignement routier",
+            "Pluie / Inondation": "Danger Pluie",
+            "Chaleur / Canicule": "Danger Chaleur",
+            "Déficit soins primaires": "Déficit soins primaires",
+        }
+        if cause_counter:
+            dom_key, dom_count = cause_counter.most_common(1)[0]
+            dom_label = cause_short_names.get(dom_key, dom_key)
+            dom_pop = f"{cause_pop[dom_key]:,}".replace(",", " ")
+            dom_sub = f"{dom_count} communes · {dom_pop} hab. exposés"
+        else:
+            dom_label = "Aucune alerte"
+            dom_sub = "Aucun dépassement selon les filtres"
+
+        crit_pop = sum(int(r.get("population_2024") or 0) for r in crit_rows)
+        high_pop = sum(int(r.get("population_2024") or 0) for r in high_rows)
+
+        # Row 1 — 4 KPI Cards avec bordure supérieure colorée
+        kpi_specs = [
+            {
+                "title": "Alertes Actives Totales",
+                "val": f"{total_alerts}",
+                "sub": f"Sur {meta['total_communes']} communes TTA analysées",
+                "border": "#0D5C75",
+                "bg": "#CCFBF1",
+                "fg": "#0D5C75",
+                "svg": "<path d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/><path d='M13.73 21a2 2 0 0 1-3.46 0'/>",
+            },
+            {
+                "title": "Alertes Critiques (Niveau Rouge)",
+                "val": f"{len(crit_rows)}",
+                "sub": f"{crit_pop:,}".replace(",", " ") + " hab. en priorité immédiate",
+                "border": "#DC2626",
+                "bg": "#FEE2E2",
+                "fg": "#DC2626",
+                "svg": "<path d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/><path d='M12 9v4m0 4h.01'/>",
+            },
+            {
+                "title": "Alertes Élevées (Niveau Orange)",
+                "val": f"{len(high_rows)}",
+                "sub": f"{high_pop:,}".replace(",", " ") + f" hab. · {len(mod_rows)} modérée(s)",
+                "border": "#EA580C",
+                "bg": "#FFEDD5",
+                "fg": "#EA580C",
+                "svg": "<circle cx='12' cy='12' r='9'/><path d='M12 8v4m0 4h.01'/>",
+            },
+            {
+                "title": "Facteur Déclencheur Dominant",
+                "val": dom_label,
+                "sub": dom_sub,
+                "border": "#14B8A6",
+                "bg": "#CCFBF1",
+                "fg": "#0F766E",
+                "svg": "<path d='M3 3v18h18'/><path d='M18 17V9M13 17V5M8 17v-3'/>",
+            },
+        ]
+        k_cols = st.columns(4, gap="medium")
+        for col, spec in zip(k_cols, kpi_specs, strict=True):
+            with col:
+                st.markdown(
+                    f"<div class='tta-alerts-kpi' style='border-top:4px solid {spec['border']};'>"
+                    "<div class='tta-alerts-kpi-top'>"
+                    f"<p class='tta-alerts-kpi-label'>{html.escape(spec['title'])}</p>"
+                    f"<div class='tta-alerts-kpi-icon' style='background:{spec['bg']};color:{spec['fg']};'>"
+                    f"<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' "
+                    f"stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{spec['svg']}</svg>"
+                    "</div></div>"
+                    f"<div class='tta-alerts-kpi-val'>{html.escape(spec['val'])}</div>"
+                    f"<p class='tta-alerts-kpi-sub'>{html.escape(spec['sub'])}</p>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+
+        # Row 2 — 2 Graphiques diagnostiques (1 : 1.25)
+        diag_left, diag_right = st.columns([1, 1.25], gap="medium")
+        with diag_left:
+            with st.container(border=True, key="alerts-causes-card"):
+                st.markdown(
+                    "<div class='tta-alerts-card-title'>"
+                    "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
+                    "stroke-linecap='round' stroke-linejoin='round'><path d='M4 19V9m5 10V5m5 14v-7m5 7H2'/></svg>"
+                    "Répartition par Facteur Déclencheur</div>",
+                    unsafe_allow_html=True,
+                )
+                cause_order = [
+                    ("Pluie / Inondation", "Pluie", "#0284C7"),
+                    ("Chaleur / Canicule", "Chaleur", "#EA580C"),
+                    ("Trajet hôpital > 45 min", "Trajet critique (> 45 min)", "#7C3AED"),
+                    ("Déficit soins primaires", "Déficit sanitaire", "#0D5C75"),
+                ]
+                y_labels = [lbl for _, lbl, _ in reversed(cause_order)]
+                x_vals = [int(cause_counter.get(key, 0)) for key, _, _ in reversed(cause_order)]
+                bar_colors = [col for _, _, col in reversed(cause_order)]
+                fig_causes = go.Figure(
+                    go.Bar(
+                        x=x_vals,
+                        y=y_labels,
+                        orientation="h",
+                        marker_color=bar_colors,
+                        text=x_vals,
+                        textposition="outside",
+                        cliponaxis=False,
+                    )
+                )
+                fig_causes.update_layout(
+                    height=280,
+                    margin={"l": 10, "r": 32, "t": 12, "b": 24},
+                    paper_bgcolor="#FFFFFF",
+                    plot_bgcolor="#FFFFFF",
+                    font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 11, "color": "#334155"},
+                    xaxis={"gridcolor": "#E2E8F0", "zeroline": False, "title": "Communes concernées"},
+                    yaxis={"gridcolor": "rgba(0,0,0,0)", "automargin": True},
+                )
+                st.plotly_chart(fig_causes, use_container_width=True, config={"displayModeBar": False, "responsive": True})
+
+        with diag_right:
+            with st.container(border=True, key="alerts-province-card"):
+                st.markdown(
+                    "<div class='tta-alerts-card-title'>"
+                    "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
+                    "stroke-linecap='round' stroke-linejoin='round'><path d='M3 3v18h18'/><rect x='7' y='10' width='3' height='7'/>"
+                    "<rect x='12' y='6' width='3' height='11'/><rect x='17' y='13' width='3' height='4'/></svg>"
+                    "Exposition par Province</div>",
+                    unsafe_allow_html=True,
+                )
+                prov_names = sorted({str(c.get("province") or "") for c in communes if c.get("province")})
+                prov_counts = {
+                    p: {
+                        "Critique": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Critique (Rouge)"),
+                        "Élevé": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Élevé (Orange)"),
+                        "Modéré": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Modéré (Jaune)"),
+                    }
+                    for p in prov_names
+                }
+                fig_prov = go.Figure()
+                for sev_name, sev_color in (
+                    ("Critique", "#DC2626"),
+                    ("Élevé", "#F97316"),
+                    ("Modéré", "#F59E0B"),
+                ):
+                    fig_prov.add_trace(
+                        go.Bar(
+                            x=prov_names,
+                            y=[prov_counts[p][sev_name] for p in prov_names],
+                            name=sev_name,
+                            marker_color=sev_color,
+                        )
+                    )
+                fig_prov.update_layout(
+                    height=280,
+                    barmode="stack",
+                    margin={"l": 20, "r": 12, "t": 34, "b": 48},
+                    paper_bgcolor="#FFFFFF",
+                    plot_bgcolor="#FFFFFF",
+                    font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10.5, "color": "#334155"},
+                    legend={"orientation": "h", "y": 1.13, "x": 0},
+                    xaxis={"tickangle": -22, "automargin": True, "gridcolor": "rgba(0,0,0,0)"},
+                    yaxis={"gridcolor": "#E2E8F0", "zeroline": False, "title": "Alertes"},
+                )
+                st.plotly_chart(fig_prov, use_container_width=True, config={"displayModeBar": False, "responsive": True})
+
+        # Row 3 — Flux de Notifications & Causes Détaillées (sans carte redondante)
+        with st.container(border=True, key="alerts-feed-card"):
+            st.markdown(
+                "<div class='tta-alerts-card-title'>"
+                "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
+                "stroke-linecap='round' stroke-linejoin='round'><path d='M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'/></svg>"
+                f"Flux de Notifications &amp; Causes Détaillées ({total_alerts})</div>",
+                unsafe_allow_html=True,
+            )
+            if not filtered_rows:
+                st.info("Aucune alerte active ne correspond aux critères sélectionnés.")
+                return
+
+            # Barre d'inspection rapide vers Détails Commune + pagination
+            inspect_options = [f"{r['commune']} · {r['province']} · {r['commune_code']}" for r in filtered_rows]
+            act_c1, act_c2, act_c3, act_c4 = st.columns([2.1, 1.05, 0.7, 0.7], vertical_alignment="bottom", gap="small")
+            with act_c1:
+                target_label = st.selectbox(
+                    "Inspecter une commune prioritaire",
+                    inspect_options,
+                    key="alerts_inspect_commune",
+                )
+            with act_c2:
+                if st.button("Ouvrir Détails Commune →", key="alerts_open_details", type="primary", width="stretch"):
+                    st.session_state["details_commune"] = target_label
+                    st.session_state["pending_navigation_page"] = "Commune Details"
+                    st.session_state["selected_page"] = "Commune Details"
+                    rerun_app()
+
+            page_size = 25
+            total_pages = max(1, (total_alerts + page_size - 1) // page_size)
+            cur_page = int(st.session_state.get("alerts_feed_page", 1))
+            if cur_page < 1 or cur_page > total_pages:
+                cur_page = 1
+                st.session_state["alerts_feed_page"] = 1
+            with act_c3:
+                if st.button("◀ Précédent", key="alerts_prev_page", disabled=(cur_page <= 1), width="stretch"):
+                    st.session_state["alerts_feed_page"] = cur_page - 1
+                    rerun_fragment()
+            with act_c4:
+                if st.button("Suivant ▶", key="alerts_next_page", disabled=(cur_page >= total_pages), width="stretch"):
+                    st.session_state["alerts_feed_page"] = cur_page + 1
+                    rerun_fragment()
+
+            start_idx = (cur_page - 1) * page_size
+            end_idx = min(start_idx + page_size, total_alerts)
+            page_rows = filtered_rows[start_idx:end_idx]
+
+            sev_badge_styles = {
+                "CRITIQUE": ("#FEE2E2", "#B91C1C"),
+                "ÉLEVÉ": ("#FFEDD5", "#C2410C"),
+                "MODÉRÉ": ("#FEF3C7", "#B45309"),
+            }
+            table_rows_html: list[str] = []
+            for row in page_rows:
+                s_bg, s_fg = sev_badge_styles.get(row["severity_label"], ("#F1F5F9", "#334155"))
+                tags_html = "".join(
+                    f"<span class='tta-alerts-pill' style='background:{t['bg']};color:{t['fg']};'>{html.escape(t['label'])}</span>"
+                    for t in row["cause_tags"]
+                )
+                pop_str = f"{int(row['population_2024']):,}".replace(",", " ") + " hab." if row["population_2024"] else "Non disponible"
+                table_rows_html.append(
+                    "<tr>"
+                    f"<td><span class='tta-alerts-pill' style='background:{s_bg};color:{s_fg};'>{html.escape(row['severity_label'])}</span></td>"
+                    f"<td><div style='font-weight:700;color:#0F172A;'>{html.escape(row['commune'])}</div>"
+                    f"<div style='font-size:.7rem;color:#64748B;'>{html.escape(row['province'])} · {html.escape(row['commune_code'])}</div></td>"
+                    f"<td>{tags_html}</td>"
+                    f"<td style='color:#334155;font-weight:600;'>{html.escape(row['metrics_text'])}</td>"
+                    f"<td style='white-space:nowrap;font-weight:700;color:#0F172A;'>{html.escape(pop_str)}</td>"
+                    "<td><span class='tta-alerts-pill' style='background:#E0F2FE;color:#0D5C75;'>Fiche Commune →</span></td>"
+                    "</tr>"
+                )
+
+            st.markdown(
+                "<div class='tta-alerts-table-wrap'>"
+                "<table class='tta-alerts-table'>"
+                "<thead><tr>"
+                "<th>Sévérité</th>"
+                "<th>Commune &amp; Province</th>"
+                "<th>Causes &amp; Facteurs Déclencheurs</th>"
+                "<th>Indicateurs Mesurés</th>"
+                "<th>Population Exposée</th>"
+                "<th>Action</th>"
+                "</tr></thead>"
+                f"<tbody>{''.join(table_rows_html)}</tbody>"
+                "</table></div>"
+                f"<div style='margin-top:.5rem;font-size:.73rem;color:#64748B;'>"
+                f"Affichage {start_idx + 1}–{end_idx} sur {total_alerts} notifications · Page {cur_page}/{total_pages}"
                 "</div>",
                 unsafe_allow_html=True,
             )
 
-    # Row 2 — 2 Graphiques diagnostiques (1 : 1.25)
-    diag_left, diag_right = st.columns([1, 1.25], gap="medium")
-    with diag_left:
-        with st.container(border=True, key="alerts-causes-card"):
-            st.markdown(
-                "<div class='tta-alerts-card-title'>"
-                "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
-                "stroke-linecap='round' stroke-linejoin='round'><path d='M4 19V9m5 10V5m5 14v-7m5 7H2'/></svg>"
-                "Répartition par Facteur Déclencheur</div>",
-                unsafe_allow_html=True,
-            )
-            cause_order = [
-                ("Pluie / Inondation", "Pluie", "#0284C7"),
-                ("Chaleur / Canicule", "Chaleur", "#EA580C"),
-                ("Trajet hôpital > 45 min", "Trajet critique (> 45 min)", "#7C3AED"),
-                ("Déficit soins primaires", "Déficit sanitaire", "#0D5C75"),
-            ]
-            y_labels = [lbl for _, lbl, _ in reversed(cause_order)]
-            x_vals = [int(cause_counter.get(key, 0)) for key, _, _ in reversed(cause_order)]
-            bar_colors = [col for _, _, col in reversed(cause_order)]
-            fig_causes = go.Figure(
-                go.Bar(
-                    x=x_vals,
-                    y=y_labels,
-                    orientation="h",
-                    marker_color=bar_colors,
-                    text=x_vals,
-                    textposition="outside",
-                    cliponaxis=False,
-                )
-            )
-            fig_causes.update_layout(
-                height=280,
-                margin={"l": 10, "r": 32, "t": 12, "b": 24},
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
-                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 11, "color": "#334155"},
-                xaxis={"gridcolor": "#E2E8F0", "zeroline": False, "title": "Communes concernées"},
-                yaxis={"gridcolor": "rgba(0,0,0,0)", "automargin": True},
-            )
-            st.plotly_chart(fig_causes, use_container_width=True, config={"displayModeBar": False, "responsive": True})
-
-    with diag_right:
-        with st.container(border=True, key="alerts-province-card"):
-            st.markdown(
-                "<div class='tta-alerts-card-title'>"
-                "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
-                "stroke-linecap='round' stroke-linejoin='round'><path d='M3 3v18h18'/><rect x='7' y='10' width='3' height='7'/>"
-                "<rect x='12' y='6' width='3' height='11'/><rect x='17' y='13' width='3' height='4'/></svg>"
-                "Exposition par Province</div>",
-                unsafe_allow_html=True,
-            )
-            prov_names = sorted({str(c.get("province") or "") for c in communes if c.get("province")})
-            prov_counts = {
-                p: {
-                    "Critique": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Critique (Rouge)"),
-                    "Élevé": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Élevé (Orange)"),
-                    "Modéré": sum(1 for r in filtered_rows if r["province"] == p and r["severity_key"] == "Modéré (Jaune)"),
-                }
-                for p in prov_names
-            }
-            fig_prov = go.Figure()
-            for sev_name, sev_color in (
-                ("Critique", "#DC2626"),
-                ("Élevé", "#F97316"),
-                ("Modéré", "#F59E0B"),
-            ):
-                fig_prov.add_trace(
-                    go.Bar(
-                        x=prov_names,
-                        y=[prov_counts[p][sev_name] for p in prov_names],
-                        name=sev_name,
-                        marker_color=sev_color,
-                    )
-                )
-            fig_prov.update_layout(
-                height=280,
-                barmode="stack",
-                margin={"l": 20, "r": 12, "t": 34, "b": 48},
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
-                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10.5, "color": "#334155"},
-                legend={"orientation": "h", "y": 1.13, "x": 0},
-                xaxis={"tickangle": -22, "automargin": True, "gridcolor": "rgba(0,0,0,0)"},
-                yaxis={"gridcolor": "#E2E8F0", "zeroline": False, "title": "Alertes"},
-            )
-            st.plotly_chart(fig_prov, use_container_width=True, config={"displayModeBar": False, "responsive": True})
-
-    # Row 3 — Flux de Notifications & Causes Détaillées (sans carte redondante)
-    with st.container(border=True, key="alerts-feed-card"):
-        st.markdown(
-            "<div class='tta-alerts-card-title'>"
-            "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#0D5C75' stroke-width='2' "
-            "stroke-linecap='round' stroke-linejoin='round'><path d='M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'/></svg>"
-            f"Flux de Notifications &amp; Causes Détaillées ({total_alerts})</div>",
-            unsafe_allow_html=True,
-        )
-        if not filtered_rows:
-            st.info("Aucune alerte active ne correspond aux critères sélectionnés.")
-            return
-
-        # Barre d'inspection rapide vers Détails Commune + pagination
-        inspect_options = [f"{r['commune']} · {r['province']} · {r['commune_code']}" for r in filtered_rows]
-        act_c1, act_c2, act_c3, act_c4 = st.columns([2.1, 1.05, 0.7, 0.7], vertical_alignment="bottom", gap="small")
-        with act_c1:
-            target_label = st.selectbox(
-                "Inspecter une commune prioritaire",
-                inspect_options,
-                key="alerts_inspect_commune",
-            )
-        with act_c2:
-            if st.button("Ouvrir Détails Commune →", key="alerts_open_details", type="primary", width="stretch"):
-                st.session_state["details_commune"] = target_label
-                st.session_state["pending_navigation_page"] = "Commune Details"
-                st.session_state["selected_page"] = "Commune Details"
-                st.rerun()
-
-        page_size = 25
-        total_pages = max(1, (total_alerts + page_size - 1) // page_size)
-        cur_page = int(st.session_state.get("alerts_feed_page", 1))
-        if cur_page < 1 or cur_page > total_pages:
-            cur_page = 1
-            st.session_state["alerts_feed_page"] = 1
-        with act_c3:
-            if st.button("◀ Précédent", key="alerts_prev_page", disabled=(cur_page <= 1), width="stretch"):
-                st.session_state["alerts_feed_page"] = cur_page - 1
-                st.rerun()
-        with act_c4:
-            if st.button("Suivant ▶", key="alerts_next_page", disabled=(cur_page >= total_pages), width="stretch"):
-                st.session_state["alerts_feed_page"] = cur_page + 1
-                st.rerun()
-
-        start_idx = (cur_page - 1) * page_size
-        end_idx = min(start_idx + page_size, total_alerts)
-        page_rows = filtered_rows[start_idx:end_idx]
-
-        sev_badge_styles = {
-            "CRITIQUE": ("#FEE2E2", "#B91C1C"),
-            "ÉLEVÉ": ("#FFEDD5", "#C2410C"),
-            "MODÉRÉ": ("#FEF3C7", "#B45309"),
-        }
-        table_rows_html: list[str] = []
-        for row in page_rows:
-            s_bg, s_fg = sev_badge_styles.get(row["severity_label"], ("#F1F5F9", "#334155"))
-            tags_html = "".join(
-                f"<span class='tta-alerts-pill' style='background:{t['bg']};color:{t['fg']};'>{html.escape(t['label'])}</span>"
-                for t in row["cause_tags"]
-            )
-            pop_str = f"{int(row['population_2024']):,}".replace(",", " ") + " hab." if row["population_2024"] else "Non disponible"
-            table_rows_html.append(
-                "<tr>"
-                f"<td><span class='tta-alerts-pill' style='background:{s_bg};color:{s_fg};'>{html.escape(row['severity_label'])}</span></td>"
-                f"<td><div style='font-weight:700;color:#0F172A;'>{html.escape(row['commune'])}</div>"
-                f"<div style='font-size:.7rem;color:#64748B;'>{html.escape(row['province'])} · {html.escape(row['commune_code'])}</div></td>"
-                f"<td>{tags_html}</td>"
-                f"<td style='color:#334155;font-weight:600;'>{html.escape(row['metrics_text'])}</td>"
-                f"<td style='white-space:nowrap;font-weight:700;color:#0F172A;'>{html.escape(pop_str)}</td>"
-                "<td><span class='tta-alerts-pill' style='background:#E0F2FE;color:#0D5C75;'>Fiche Commune →</span></td>"
-                "</tr>"
-            )
-
-        st.markdown(
-            "<div class='tta-alerts-table-wrap'>"
-            "<table class='tta-alerts-table'>"
-            "<thead><tr>"
-            "<th>Sévérité</th>"
-            "<th>Commune &amp; Province</th>"
-            "<th>Causes &amp; Facteurs Déclencheurs</th>"
-            "<th>Indicateurs Mesurés</th>"
-            "<th>Population Exposée</th>"
-            "<th>Action</th>"
-            "</tr></thead>"
-            f"<tbody>{''.join(table_rows_html)}</tbody>"
-            "</table></div>"
-            f"<div style='margin-top:.5rem;font-size:.73rem;color:#64748B;'>"
-            f"Affichage {start_idx + 1}–{end_idx} sur {total_alerts} notifications · Page {cur_page}/{total_pages}"
-            "</div>",
-            unsafe_allow_html=True,
-        )
+    run_fragment(_render_alerts_interactive_workspace)
 
 
 def render_monitoring(communes: list[dict], facilities: list[dict]) -> None:
@@ -2790,7 +2819,13 @@ def render_monitoring(communes: list[dict], facilities: list[dict]) -> None:
         st.markdown("### Data Source Health")
         table = []
         for label, path, observed, expected in checks:
-            table.append({"Source": label, "Statut": "Disponible" if path.exists() else "Indisponible", "Chemin": str(path.relative_to(root)) if path.exists() else "—", "Observation": observed, "Référence": expected})
+            table.append({
+                "Source": label,
+                "Statut": "Disponible" if path.exists() else "Indisponible",
+                "Chemin": str(path.relative_to(root)) if path.exists() else "—",
+                "Observation": str(observed),
+                "Référence": str(expected),
+            })
         st.dataframe(pd.DataFrame(table), use_container_width=True, hide_index=True)
     c1, c2 = st.columns(2)
     with c1:

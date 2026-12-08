@@ -271,10 +271,31 @@ def query_postgres_global_risk() -> dict[str, Any]:
                 """
             )
             risk_cols = {str(r[0]) for r in cur.fetchall()}
+            cur.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'weather' AND table_name = 'thresholds'
+                """
+            )
+            thr_cols = {str(r[0]) for r in cur.fetchall()}
             has_v3_cols = {"score_global", "niveau_global"}.issubset(risk_cols)
             has_weather_cols = {"rain_danger_score", "heat_danger_score", "rain_status", "heat_status"}.issubset(risk_cols)
+            has_ext_thr_cols = {
+                "rain_3d_p65", "rain_3d_p80", "rain_3d_p90",
+                "ann_heat_p80", "ann_heat_p90", "ann_heat_p95",
+            }.issubset(thr_cols)
             summary["has_v3_columns"] = has_v3_cols
             summary["has_weather_metrics_columns"] = has_weather_cols
+
+            thr_ext_select = (
+                "t.rain_3d_p65, t.rain_3d_p80, t.rain_3d_p90, "
+                "t.ann_heat_p80, t.ann_heat_p90, t.ann_heat_p95"
+                if has_ext_thr_cols
+                else "NULL::double precision AS rain_3d_p65, NULL::double precision AS rain_3d_p80, "
+                "NULL::double precision AS rain_3d_p90, NULL::double precision AS ann_heat_p80, "
+                "NULL::double precision AS ann_heat_p90, NULL::double precision AS ann_heat_p95"
+            )
 
             cur.execute("SELECT MAX(forecast_issued_on), MAX(computed_at) FROM weather.risk_daily")
             latest_risk_issued, max_computed_at = cur.fetchone()
@@ -314,7 +335,8 @@ def query_postgres_global_risk() -> dict[str, Any]:
                            r.data_status,
                            r.computed_at,
                            t.rain_p65, t.rain_p80, t.rain_p90,
-                           t.heat_p65, t.heat_p80, t.heat_p90
+                           t.heat_p65, t.heat_p80, t.heat_p90,
+                           {thr_ext_select}
                     FROM weather.risk_daily r
                     LEFT JOIN weather.thresholds t
                            ON t.commune_code = r.commune_code
@@ -429,9 +451,15 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
         "rain_p65": _clean_float(raw.get("rain_p65")),
         "rain_p80": _clean_float(raw.get("rain_p80")),
         "rain_p90": _clean_float(raw.get("rain_p90")),
+        "rain_3d_p65": _clean_float(raw.get("rain_3d_p65")),
+        "rain_3d_p80": _clean_float(raw.get("rain_3d_p80")),
+        "rain_3d_p90": _clean_float(raw.get("rain_3d_p90")),
         "heat_p65": _clean_float(raw.get("heat_p65")),
         "heat_p80": _clean_float(raw.get("heat_p80")),
         "heat_p90": _clean_float(raw.get("heat_p90")),
+        "ann_heat_p80": _clean_float(raw.get("ann_heat_p80")),
+        "ann_heat_p90": _clean_float(raw.get("ann_heat_p90")),
+        "ann_heat_p95": _clean_float(raw.get("ann_heat_p95")),
     }
 
 
@@ -594,9 +622,15 @@ def build_global_risk_table(dataset: dict[str, Any], selected_date: str | None) 
                 "rain_p65": _clean_float(rec.get("rain_p65")) if rec else None,
                 "rain_p80": _clean_float(rec.get("rain_p80")) if rec else None,
                 "rain_p90": _clean_float(rec.get("rain_p90")) if rec else None,
+                "rain_3d_p65": _clean_float(rec.get("rain_3d_p65")) if rec else None,
+                "rain_3d_p80": _clean_float(rec.get("rain_3d_p80")) if rec else None,
+                "rain_3d_p90": _clean_float(rec.get("rain_3d_p90")) if rec else None,
                 "heat_p65": _clean_float(rec.get("heat_p65")) if rec else None,
                 "heat_p80": _clean_float(rec.get("heat_p80")) if rec else None,
                 "heat_p90": _clean_float(rec.get("heat_p90")) if rec else None,
+                "ann_heat_p80": _clean_float(rec.get("ann_heat_p80")) if rec else None,
+                "ann_heat_p90": _clean_float(rec.get("ann_heat_p90")) if rec else None,
+                "ann_heat_p95": _clean_float(rec.get("ann_heat_p95")) if rec else None,
                 "rain_level": rain_level,
                 "heat_level": heat_level,
                 "danger": danger,
@@ -661,7 +695,8 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
         score_row = score_affiche(row)
         if echelle == "0-100" and niveau_row in {"rouge", "orange", "jaune"} and score_row is not None:
             degrade = {"rouge": "Risque critique", "orange": "Risque élevé", "jaune": "Vigilance"}[niveau_row]
-            d_txt = f"{int(row['danger'])}/3" if pd.notna(row.get("danger")) else "—"
+            eff_d = max(v for v in (r_lvl, h_lvl) if v is not None) if (r_lvl is not None or h_lvl is not None) else row.get("danger")
+            d_txt = f"{int(eff_d)}/3" if pd.notna(eff_d) else "—"
             c_txt = f"cl. {int(row['classe_trajet'])}" if pd.notna(row.get("classe_trajet")) else "—"
             rsn_txt = row.get("raison") or "météo combinée"
             alerts.append(
@@ -703,24 +738,25 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
                 )
 
         if pg_status in {"CONNECTED", "RISK_EMPTY_FORECAST_ONLY"}:
-            if pd.notna(r_lvl) and int(r_lvl) >= 2:
-                alerts.append(
-                    {
-                        "commune_code": code,
-                        "commune": name,
-                        "province": prov,
-                        "catégorie": "Pluie",
-                        "priorité": 2 if int(r_lvl) == 3 else 3,
-                        "indicateur": f"Pluie niveau {int(r_lvl)}/3"
-                        + (f" ({precip:.1f} mm)" if pd.notna(precip) else ""),
-                        "détail": (
-                            f"Seuil P80={row['rain_p80']:.1f} mm / P90={row['rain_p90']:.1f} mm"
-                            if pd.notna(row["rain_p80"]) and pd.notna(row["rain_p90"])
-                            else "Dépassement seuil pluie"
-                        ),
-                    }
-                )
-            elif pd.notna(precip) and pd.notna(row["rain_p80"]) and float(precip) >= float(row["rain_p80"]):
+            if pd.notna(r_lvl):
+                if int(r_lvl) >= 2:
+                    alerts.append(
+                        {
+                            "commune_code": code,
+                            "commune": name,
+                            "province": prov,
+                            "catégorie": "Pluie",
+                            "priorité": 2 if int(r_lvl) == 3 else 3,
+                            "indicateur": f"Pluie niveau {int(r_lvl)}/3"
+                            + (f" ({precip:.1f} mm)" if pd.notna(precip) else ""),
+                            "détail": (
+                                f"Seuil P80={row['rain_p80']:.1f} mm / P90={row['rain_p90']:.1f} mm"
+                                if pd.notna(row["rain_p80"]) and pd.notna(row["rain_p90"])
+                                else "Dépassement seuil pluie"
+                            ),
+                        }
+                    )
+            elif r_st is None and pd.notna(precip) and pd.notna(row["rain_p80"]) and float(precip) >= float(row["rain_p80"]):
                 alerts.append(
                     {
                         "commune_code": code,
@@ -733,24 +769,35 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
                     }
                 )
 
-            if pd.notna(h_lvl) and int(h_lvl) >= 2:
-                alerts.append(
-                    {
-                        "commune_code": code,
-                        "commune": name,
-                        "province": prov,
-                        "catégorie": "Chaleur",
-                        "priorité": 2 if int(h_lvl) == 3 else 3,
-                        "indicateur": f"Chaleur niveau {int(h_lvl)}/3"
-                        + (f" ({tmax:.1f} °C)" if pd.notna(tmax) else ""),
-                        "détail": (
-                            f"Seuil P80={row['heat_p80']:.1f} °C / P90={row['heat_p90']:.1f} °C"
-                            if pd.notna(row["heat_p80"]) and pd.notna(row["heat_p90"])
-                            else "Dépassement seuil chaleur"
-                        ),
-                    }
-                )
-            elif pd.notna(tmax) and pd.notna(row["heat_p80"]) and float(tmax) >= float(row["heat_p80"]):
+            eff_h80 = (
+                max(float(row["heat_p80"]), float(row["ann_heat_p90"]))
+                if pd.notna(row.get("heat_p80")) and pd.notna(row.get("ann_heat_p90"))
+                else (_clean_float(row.get("heat_p80")))
+            )
+            eff_h90 = (
+                max(float(row["heat_p90"]), float(row["ann_heat_p95"]))
+                if pd.notna(row.get("heat_p90")) and pd.notna(row.get("ann_heat_p95"))
+                else (_clean_float(row.get("heat_p90")))
+            )
+            if pd.notna(h_lvl):
+                if int(h_lvl) >= 2:
+                    alerts.append(
+                        {
+                            "commune_code": code,
+                            "commune": name,
+                            "province": prov,
+                            "catégorie": "Chaleur",
+                            "priorité": 2 if int(h_lvl) == 3 else 3,
+                            "indicateur": f"Chaleur niveau {int(h_lvl)}/3"
+                            + (f" ({tmax:.1f} °C)" if pd.notna(tmax) else ""),
+                            "détail": (
+                                f"Seuil P80={eff_h80:.1f} °C / P90={eff_h90:.1f} °C"
+                                if eff_h80 is not None and eff_h90 is not None
+                                else "Dépassement seuil chaleur"
+                            ),
+                        }
+                    )
+            elif h_st is None and pd.notna(tmax) and eff_h80 is not None and float(tmax) >= eff_h80:
                 alerts.append(
                     {
                         "commune_code": code,
@@ -759,7 +806,7 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
                         "catégorie": "Chaleur",
                         "priorité": 3,
                         "indicateur": f"{tmax:.1f} °C (≥ P80)",
-                        "détail": f"Seuil P80 = {row['heat_p80']:.1f} °C",
+                        "détail": f"Seuil P80 = {eff_h80:.1f} °C",
                     }
                 )
 
@@ -878,7 +925,6 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
     if v3_active:
         avail = df[df["score_global"].notna()]
         level_col = "niveau_global"
-        sort_col = "score_global"
         score_scale = "0-100"
         level_specs = (
             ("rouge", "Critique — Rouge (≥ 85)", RISK_LEVEL_COLORS["rouge"]),
@@ -889,7 +935,6 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
     else:
         avail = df[(df["data_status"] == "DATA_AVAILABLE") & df["score"].notna()]
         level_col = "niveau"
-        sort_col = "score"
         score_scale = "0-9" if len(avail) > 0 else None
         level_specs = (
             ("rouge", "Critique — Rouge (6–9)", RISK_LEVEL_COLORS["rouge"]),
@@ -933,13 +978,9 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
             }
         )
 
-    # Top 10 communes exposées : cohérent avec l'échelle active (0-100 en priorité, sinon 0-9)
+    # Top 10 communes exposées : réutilise le tri unifié de priorité (`_sort_priority_rows`)
     if len(avail) > 0:
-        top10 = avail.sort_values(
-            by=[sort_col, "population_2024", "temps_min", "name_fr"],
-            ascending=[False, False, False, True],
-            na_position="last",
-        ).head(10).reset_index(drop=True)
+        top10 = _sort_priority_rows(avail).head(10).reset_index(drop=True)
     else:
         top10 = pd.DataFrame()
 
@@ -966,6 +1007,165 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
         "dominant_factors": dominant_rows,
         "score_scale": score_scale,
     }
+
+
+def _resolve_row_danger_scores(row: dict[str, Any] | pd.Series) -> tuple[int | None, int | None]:
+    """Résout `(rain_danger_score, heat_danger_score)` en priorisant les statuts séparés."""
+    r_st = _clean_str(row.get("rain_status"))
+    h_st = _clean_str(row.get("heat_status"))
+    r_val = (
+        _clean_int(row.get("rain_danger_score"))
+        if r_st == "DATA_AVAILABLE"
+        else (
+            None
+            if r_st is not None
+            else (
+                _clean_int(row.get("rain_danger_score"))
+                if _clean_int(row.get("rain_danger_score")) is not None
+                else _clean_int(row.get("rain_level"))
+            )
+        )
+    )
+    h_val = (
+        _clean_int(row.get("heat_danger_score"))
+        if h_st == "DATA_AVAILABLE"
+        else (
+            None
+            if h_st is not None
+            else (
+                _clean_int(row.get("heat_danger_score"))
+                if _clean_int(row.get("heat_danger_score")) is not None
+                else _clean_int(row.get("heat_level"))
+            )
+        )
+    )
+    return r_val, h_val
+
+
+def _sort_priority_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Trie les communes selon la règle de priorité existante (sans mélanger 0-100 et 0-9).
+
+    Ordre :
+    1. Communes ayant un score valide sur l'échelle active (`score_global` V3 prioritaire,
+       sinon score historique `0–9`), avant les communes insuffisantes / indisponibles.
+    2. Score décroissant.
+    3. À score égal : `population_2024` décroissante, `temps_min` décroissant, `name_fr` croissant.
+    """
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+
+    work = df.copy()
+    if "commune_code" in work.columns:
+        work = work.drop_duplicates(subset=["commune_code"], keep="first").reset_index(drop=True)
+
+    records = work.to_dict("records")
+    v3_active = any(echelle_affichee(r) == "0-100" for r in records)
+
+    prio_avail: list[int] = []
+    prio_score: list[float | None] = []
+    for rec in records:
+        echelle = echelle_affichee(rec)
+        sc = score_affiche(rec)
+        if v3_active:
+            ok = echelle == "0-100" and sc is not None
+            prio_avail.append(1 if ok else 0)
+            prio_score.append(float(sc) if ok else None)
+        else:
+            ok = echelle == "0-9" and sc is not None and rec.get("data_status") == "DATA_AVAILABLE"
+            prio_avail.append(1 if ok else 0)
+            prio_score.append(float(sc) if ok else None)
+
+    work["_prio_avail"] = prio_avail
+    work["_prio_score"] = pd.to_numeric(pd.Series(prio_score, index=work.index), errors="coerce")
+    for col in ("population_2024", "temps_min"):
+        if col not in work.columns:
+            work[col] = None
+    if "name_fr" not in work.columns:
+        work["name_fr"] = work.get("commune_code", "")
+
+    sorted_df = work.sort_values(
+        by=["_prio_avail", "_prio_score", "population_2024", "temps_min", "name_fr"],
+        ascending=[False, False, False, False, True],
+        na_position="last",
+    )
+    return sorted_df.drop(columns=["_prio_avail", "_prio_score"]).reset_index(drop=True)
+
+
+def build_priority_communes_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Construit la liste ordonnée des communes prioritaires en réutilisant `score_provider`."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    sorted_df = _sort_priority_rows(df)
+    rows: list[dict[str, Any]] = []
+    for idx, rec in enumerate(sorted_df.to_dict("records"), start=1):
+        echelle = echelle_affichee(rec)
+        sc_val = score_affiche(rec)
+        niv_val = niveau_affiche(rec)
+        sc_txt = format_score_affiche(rec)
+        status = _clean_str(rec.get("data_status")) or "DATA_UNAVAILABLE"
+        if niv_val is not None:
+            niveau_lbl = niv_val
+            niveau_key = niv_val.lower()
+        elif status == "DATA_INSUFFICIENT":
+            niveau_lbl = "Données insuffisantes"
+            niveau_key = "unavailable"
+        else:
+            niveau_lbl = "Indisponible"
+            niveau_key = "unavailable"
+
+        r_score, h_score = _resolve_row_danger_scores(rec)
+        temps_val = _clean_float(rec.get("temps_min"))
+        pop_val = _clean_int(rec.get("population_2024"))
+        pop_exp = _clean_int(rec.get("population_exposee"))
+        if pop_exp is None and pop_val is not None and echelle == "0-100" and sc_val is not None:
+            pop_exp = int(round(float(pop_val) * float(sc_val) / 100.0))
+
+        rows.append(
+            {
+                "Rang": idx,
+                "commune_code": _clean_str(rec.get("commune_code")) or "",
+                "Commune": str(rec.get("name_fr") or rec.get("commune_code") or ""),
+                "Province": str(rec.get("province") or "Non renseignée"),
+                "Score global": sc_txt,
+                "score_val": sc_val,
+                "echelle": echelle,
+                "Niveau de risque": niveau_lbl,
+                "niveau_key": niveau_key,
+                "Score de danger pluie": r_score,
+                "Score de danger chaleur": h_score,
+                "Temps d'accès aux soins (minutes)": round(temps_val, 1) if temps_val is not None else None,
+                "Population": pop_val,
+                "Population exposée": pop_exp,
+                "data_status": status,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def priority_table_to_csv_bytes(priority_df: pd.DataFrame) -> bytes:
+    """Exporte la liste de priorités en CSV UTF-8 BOM sans jamais remplacer NULL par 0."""
+    export_cols = [
+        ("Rang", "Rang"),
+        ("commune_code", "Code commune"),
+        ("Commune", "Commune"),
+        ("Province", "Province"),
+        ("score_val", "Score global"),
+        ("echelle", "Échelle"),
+        ("Niveau de risque", "Niveau de risque"),
+        ("Score de danger pluie", "Score de danger pluie"),
+        ("Score de danger chaleur", "Score de danger chaleur"),
+        ("Temps d'accès aux soins (minutes)", "Temps d'accès aux soins (minutes)"),
+        ("Population", "Population"),
+        ("Population exposée", "Population exposée"),
+        ("data_status", "Statut données"),
+    ]
+    if priority_df is None or priority_df.empty:
+        return (",".join(lbl for _, lbl in export_cols) + "\n").encode("utf-8-sig")
+
+    present = [(src, lbl) for src, lbl in export_cols if src in priority_df.columns]
+    out_df = priority_df[[src for src, _ in present]].rename(columns=dict(present))
+    return out_df.to_csv(index=False, na_rep="").encode("utf-8-sig")
 
 
 def explain_commune_risk(row: dict[str, Any] | pd.Series, pg_status: str) -> str:
