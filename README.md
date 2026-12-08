@@ -1,6 +1,3 @@
-
-<div align="center">
-
 # GeoVulnera
 
 ### Anticipating Healthcare Accessibility Risks Through Territorial Intelligence
@@ -13,29 +10,23 @@ Faculty of Sciences and Technologies of Tangier
 Abdelmalek Essaâdi University · Morocco
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-336791?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Apache Airflow](https://img.shields.io/badge/Apache_Airflow-017CEE?style=flat-square&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
-[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Pytest](https://img.shields.io/badge/Pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)](https://pytest.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-336791?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
+[![Apache Airflow](https://img.shields.io/badge/Apache_Airflow-017CEE?style=flat-square&logo=apacheairflow)](https://airflow.apache.org/)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker)](https://www.docker.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit)](https://streamlit.io/)
+[![Pytest](https://img.shields.io/badge/Pytest-0A9EDC?style=flat-square&logo=pytest)](https://pytest.org/)
 [![Ruff](https://img.shields.io/badge/Ruff-Quality-success?style=flat-square)](https://docs.astral.sh/ruff/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 ---
 
 | Municipalities | Provinces & Prefectures | Weather History | Forecast Horizon |
-| :---: | :---: | :---: | :---: |
+|:---:|:---:|:---:|:---:|
 | **146** | **8** | **10 years** | **72 hours** |
 
+**[Overview](#overview) · [Problem](#01-the-problem) · [Methodology](#04-methodology-and-risk-assessment) · [Architecture](#05-system-architecture) · [Team](#07-team)**
+
 ---
-
-[Overview](#overview) ·
-[Problem](#01-the-problem) ·
-[Methodology](#04-methodology-and-risk-assessment) ·
-[Architecture](#05-system-architecture) ·
-[Team](#07-team)
-
-</div>
 
 ## Contents
 
@@ -45,6 +36,7 @@ Abdelmalek Essaâdi University · Morocco
 | [01. The Problem](#01-the-problem) | [04. Methodology and Risk Assessment](#04-methodology-and-risk-assessment) |
 | [02. Datathon Context](#02-datathon-context) | [05. System Architecture](#05-system-architecture) |
 | [07. Team](#07-team) | [06. Data Engineering and Automation](#06-data-engineering-and-automation) |
+| [08. Installation and Execution](#08-installation-and-execution) | |
 
 ---
 
@@ -73,7 +65,6 @@ Its objective is to transform heterogeneous datasets into structured, explainabl
 | Daily processing | **Scheduled at 06:00** |
 | Geographic scope | **Tanger-Tétouan-Al Hoceima** |
 
-> [!IMPORTANT]
 > **Project status:** Functional MVP undergoing final end-to-end, data-quality and scientific validation.
 >
 > The results are experimental decision-support indicators, not official risk alerts.
@@ -82,7 +73,7 @@ Its objective is to transform heterogeneous datasets into structured, explainabl
 
 ## 01. The Problem
 
-Healthcare accessibility is not determined by the geographical distance to a hospital alone.
+Healthcare accessibility is not determined by geographical distance to a hospital alone.
 
 In rural and mountainous territories, travel conditions can be affected by several interacting factors:
 
@@ -144,13 +135,9 @@ flowchart LR
 
 ## 02. Datathon Context
 
-<div align="center">
-
 ### Data-Territoires 2026
 
 *Innovating through data for territorial development.*
-
-</div>
 
 GeoVulnera addresses complementary territorial development themes:
 
@@ -263,14 +250,14 @@ The thresholds account for geographical and seasonal variation by considering mo
 
 Both components produce an independent hazard score:
 
-$$
-R_s, H_s \in \{0,1,2,3\}
-$$
+\[
+R_s,H_s \in \{0,1,2,3\}
+\]
 
 Where:
 
-- $R_s$: rainfall hazard score.
-- $H_s$: heat hazard score.
+- \(R_s\): rainfall hazard score.
+- \(H_s\): heat hazard score.
 - 0: no hazard identified by the available thresholds.
 - 1–3: increasing hazard intensity.
 
@@ -281,14 +268,13 @@ The system preserves the two components separately to support interpretation and
 Municipalities are characterized using their normal travel time to a reference hospital.
 
 | Class | Travel time | Interpretation |
-| :---: |---|---|
+|:---:|---|---|
 | **1** | Less than 15 minutes | Relatively accessible |
 | **2** | 15–45 minutes | Intermediate accessibility |
 | **3** | More than 45 minutes | Limited accessibility |
 
 The continuous travel-time indicator is also retained for the global risk calculation.
 
-> [!NOTE]
 > These travel times represent normal reference conditions; they do not model real-time road closures or traffic disruptions.
 
 ### 4.3 Global Risk Score — V3
@@ -299,17 +285,17 @@ The current scoring model combines rainfall, heat and geographical accessibility
 
 The two weather hazard scores are normalized:
 
-$$
-R = \frac{R_s}{3}
+\[
+R=\frac{R_s}{3}
 \qquad
-H = \frac{H_s}{3}
-$$
+H=\frac{H_s}{3}
+\]
 
 #### Step 2 — Combined meteorological hazard
 
-$$
-M = 1-(1-R)(1-H)
-$$
+\[
+M=1-(1-R)(1-H)
+\]
 
 This combination allows either rainfall or heat to contribute to the overall meteorological hazard while accounting for situations where both occur together.
 
@@ -317,25 +303,25 @@ This combination allows either rainfall or heat to contribute to the overall met
 
 Accessibility is normalized using the observed travel-time reference range:
 
-$$
-A = \frac{T-1.0}{119.2}
-$$
+\[
+A=\frac{T-1.0}{119.2}
+\]
 
-Where $T$ is the municipality's reference travel time in minutes.
+Where \(T\) is the municipality's reference travel time in minutes.
 
-The normalized value is constrained to the interval $[0,1]$.
+The normalized value is constrained to the interval \([0,1]\).
 
 #### Step 4 — Final risk score
 
-$$
-\boxed{S = 100 \times M \times (0.60 + 0.40 \times A)}
-$$
+\[
+\boxed{S=100\times M\times(0.60+0.40\times A)}
+\]
 
 | Variable | Description |
-| :---: |---|
-| $S$ | Global risk score, between 0 and 100 |
-| $M$ | Combined meteorological hazard |
-| $A$ | Normalized hospital accessibility constraint |
+|:---:|---|
+| \(S\) | Global risk score, between 0 and 100 |
+| \(M\) | Combined meteorological hazard |
+| \(A\) | Normalized hospital accessibility constraint |
 
 The model gives meteorological hazard the primary contribution while allowing geographical accessibility to increase the resulting score.
 
@@ -367,37 +353,25 @@ flowchart TD
     class C,E output;
 ```
 
-## Screenshots
-
-### interface 1
-![interface1](screenchots/im1.jpeg)
-
-### inteface 2
-![interface2](screenchots/im3.jpeg)
-
-### interface3
-![interface3](screenchots/im2.jpeg)
-
 #### Important methodological principles
 
 - Rainfall and heat remain independently measurable.
 - Accessibility is incorporated as a continuous indicator.
 - Population size does not directly increase the global risk score.
 - Missing or unavailable inputs are not automatically replaced with zero.
-- The new 0–100 scale is kept separate from legacy scoring scales.
+- The 0–100 scale is kept separate from legacy scoring scales.
 
 ### 4.4 Risk classification
 
-The global score is translated into four interpretable categories.
+The global score is translated into four operational visualization categories.
 
 | Risk level | Score | Interpretation |
-|---| :---: |---|
-| ![Green](https://img.shields.io/badge/LOW-2E7D32?style=flat-square) | 0 ≤ S < 25 | Low estimated risk |
-| ![Yellow](https://img.shields.io/badge/MODERATE-E5B800?style=flat-square) | 25 ≤ S < 50 | Moderate estimated risk |
-| ![Orange](https://img.shields.io/badge/HIGH-E67E22?style=flat-square) | 50 ≤ S < 85 | High estimated risk |
-| ![Red](https://img.shields.io/badge/VERY_HIGH-C62828?style=flat-square) | 85 ≤ S ≤ 100 | Very high estimated risk |
+|---|:---:|---|
+| 🟢 **LOW** | \(0 \leq S < 20\) | Low estimated risk |
+| 🟡 **MODERATE** | \(20 \leq S < 40\) | Moderate estimated risk |
+| 🟠 **HIGH** | \(40 \leq S < 65\) | High estimated risk |
+| 🔴 **VERY HIGH** | \(65 \leq S \leq 100\) | Very high estimated risk |
 
-> [!WARNING]
 > These categories are operational visualization thresholds for the experimental model. They should not be interpreted as officially calibrated warning levels.
 
 ### 4.5 Population exposure
@@ -406,17 +380,17 @@ Population is maintained as a complementary indicator rather than being included
 
 The application uses a risk-weighted population proxy:
 
-$$
-P_{\text{weighted}} = P \times \frac{S}{100}
-$$
+\[
+P_{\text{weighted}}=P\times\frac{S}{100}
+\]
 
 Where:
 
 | Variable | Description |
-| :---: |---|
-| $P$ | Municipality population |
-| $S$ | Global risk score |
-| $P_{\text{weighted}}$ | Risk-weighted population indicator |
+|:---:|---|
+| \(P\) | Municipality population |
+| \(S\) | Global risk score |
+| \(P_{\text{weighted}}\) | Risk-weighted population indicator |
 
 This indicator helps contextualize the potential territorial scale of a risk.
 
@@ -518,16 +492,6 @@ flowchart TD
     STREAMLIT --> ANALYTICS
     MAP --> PRIORITY
     ANALYTICS --> PRIORITY
-
-    classDef source fill:#E6F4F1,stroke:#147D75,color:#123B39;
-    classDef process fill:#E8EFF8,stroke:#426B9A,color:#18334D;
-    classDef storage fill:#F2EDF9,stroke:#8062A8,color:#392751;
-    classDef app fill:#E9F5EB,stroke:#438557,color:#214B30;
-
-    class HCP,OSM,ORS,METEO source;
-    class GEO,ACCESS,HISTORY,AIRFLOW,INGEST,QUALITY,SCORE,RESULT process;
-    class REFDB,PG storage;
-    class STREAMLIT,MAP,ANALYTICS,PRIORITY app;
 ```
 
 ### Main architectural components
@@ -566,14 +530,10 @@ The pipeline integrates forecast ingestion, data quality checks, risk computatio
 
 ### Main DAG
 
-<div align="center">
-
 `daily_health_access_risk`
 
 ![Schedule](https://img.shields.io/badge/Schedule-Daily_at_06%3A00-017CEE?style=flat-square&logo=apacheairflow)
 ![Timezone](https://img.shields.io/badge/Timezone-Africa%2FCasablanca-147D75?style=flat-square)
-
-</div>
 
 ```mermaid
 flowchart LR
@@ -620,8 +580,6 @@ flowchart LR
 
 ## 07. Team
 
-<div align="center">
-
 ### Three complementary profiles. One shared vision.
 
 *Combining data engineering, geospatial analysis and application development to address real territorial challenges.*
@@ -629,73 +587,17 @@ flowchart LR
 **Faculty of Sciences and Technologies of Tangier**  
 Abdelmalek Essaâdi University
 
-</div>
-
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <h3>Hakima Fiach</h3>
-      <strong>Data & Geospatial Engineering</strong>
-      <br><br>
-      <a href="https://www.linkedin.com/in/hakima-fiach-a9a033393/">
-        <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
-      </a>
-    </td>
-    <td width="33%" align="center">
-      <h3>Abderrahmane Maski</h3>
-      <strong>Data Engineering & Pipeline Orchestration</strong>
-      <br><br>
-      <a href="https://www.linkedin.com/in/abderrahmane-maski-4a46262b9/">
-        <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
-      </a>
-    </td>
-    <td width="33%" align="center">
-      <h3>Salma Ait Sioui</h3>
-      <strong>Routing & Application Development</strong>
-      <br><br>
-      <a href="https://www.linkedin.com/in/salma-ait-sioui-77737233b/">
-      <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <strong>Areas of responsibility</strong>
-      <ul>
-        <li>Territorial and demographic data processing</li>
-        <li>Municipality reference datasets</li>
-        <li>Geospatial data and administrative boundaries</li>
-        <li>Data quality and validation</li>
-        <li>Risk scoring methodology</li>
-        <li>Scoring tests and sensitivity analysis</li>
-        <li>Dataset and data dictionary documentation</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <strong>Areas of responsibility</strong>
-      <ul>
-        <li>Weather data ingestion and processing</li>
-        <li>Historical weather analysis and local thresholds</li>
-        <li>ETL pipeline development</li>
-        <li>Apache Airflow orchestration</li>
-        <li>PostgreSQL database infrastructure</li>
-        <li>Docker and reproducibility</li>
-        <li>Pipeline reliability and technical documentation</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <strong>Areas of responsibility</strong>
-      <ul>
-        <li>Healthcare facility identification</li>
-        <li>OpenRouteService integration</li>
-        <li>Hospital accessibility and routing analysis</li>
-        <li>Streamlit application development</li>
-        <li>Interactive maps and territorial visualization</li>
-        <li>Dashboard design and user experience</li>
-        <li>Project demonstration and presentation</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+| Hakima Fiach | Abderrahmane Maski | Salma Ait Sioui |
+|---|---|---|
+| **Data & Geospatial Engineering** | **Data Engineering & Pipeline Orchestration** | **Routing & Application Development** |
+| [LinkedIn](https://www.linkedin.com/in/hakima-fiach-a9a033393/) | [LinkedIn](https://www.linkedin.com/in/abderrahmane-maski-4a46262b9/) | [LinkedIn](https://www.linkedin.com/in/salma-ait-sioui-77737233b/) |
+| Territorial and demographic data processing | Weather data ingestion and processing | Healthcare facility identification |
+| Municipality reference datasets | Historical weather analysis and local thresholds | OpenRouteService integration |
+| Geospatial data and administrative boundaries | ETL pipeline development | Hospital accessibility and routing analysis |
+| Data quality and validation | Apache Airflow orchestration | Streamlit application development |
+| Risk scoring methodology | PostgreSQL database infrastructure | Interactive maps and territorial visualization |
+| Scoring tests and sensitivity analysis | Docker and reproducibility | Dashboard design and user experience |
+| Dataset and data dictionary documentation | Pipeline reliability and technical documentation | Project demonstration and presentation |
 
 ### Collaboration
 
@@ -708,6 +610,132 @@ The project follows a collaborative development approach built around complement
 - Collective preparation of project deliverables and demonstrations.
 
 Each member contributes to their primary domain while participating in the overall development and evaluation of GeoVulnera.
+
+---
+
+## 08. Installation and Execution
+
+The following instructions describe a local Windows PowerShell setup.
+
+### Prerequisites
+
+- Python 3.11 or later.
+- Git.
+- Docker Desktop with Docker Compose.
+- Access to the project repository.
+
+### 8.1 Clone the repository
+
+```powershell
+git clone https://github.com/abdo-maski04/tta-health-access-risk.git
+cd tta-health-access-risk
+```
+
+If the repository is already cloned, simply navigate to its directory:
+
+```powershell
+cd C:\Users\dell\tta-health-access-risk
+```
+
+### 8.2 Activate the Python environment
+
+If the virtual environment already exists:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If it does not exist:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Install the project dependencies:
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 8.3 Start the infrastructure
+
+Start the Docker services:
+
+```powershell
+docker compose up -d
+```
+
+Check the running containers:
+
+```powershell
+docker compose ps
+```
+
+Check service logs if necessary:
+
+```powershell
+docker compose logs --tail=100
+```
+
+### 8.4 Launch the Streamlit application
+
+From the project root, activate the virtual environment and launch the application's Streamlit entry point.
+
+```powershell
+python -m streamlit run app.py
+```
+
+Streamlit normally opens the application at:
+
+```text
+http://localhost:8501
+```
+
+**Important:** `app.py` must be the actual Streamlit entry-point file in the repository root. If the entry point has a different filename or location, replace `app.py` with its actual path.
+
+### 8.5 Access Airflow
+
+If the Airflow webserver is running, open:
+
+```text
+http://localhost:8080
+```
+
+Locate the DAG:
+
+```text
+daily_health_access_risk
+```
+
+Check its status and execution history before triggering a run.
+
+### 8.6 Run tests
+
+Run the project test suite:
+
+```powershell
+python -m pytest -q
+```
+
+Run code-quality checks:
+
+```powershell
+ruff check .
+```
+
+### 8.7 Stop the Docker services
+
+When finished:
+
+```powershell
+docker compose down
+```
+
+This stops and removes the containers while retaining named volumes unless they are explicitly removed.
+
+> **Data safety:** Avoid using `docker compose down -v` unless you intentionally want to delete the associated persistent volumes and their stored data.
 
 ---
 
