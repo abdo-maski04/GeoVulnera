@@ -367,6 +367,17 @@ flowchart TD
     class C,E output;
 ```
 
+## Screenshots
+
+### interface 1
+![interface1](screenchots/im1.jpeg)
+
+### inteface 2
+![interface2](screenchots/im3.jpeg)
+
+### interface3
+![interface3](screenchots/im2.jpeg)
+
 #### Important methodological principles
 
 - Rainfall and heat remain independently measurable.
