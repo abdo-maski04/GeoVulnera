@@ -14,7 +14,7 @@ import streamlit as st
 from components.header import page_header
 from components.kpi_card import kpi_row
 from components.perf import rerun_app, rerun_fragment, run_fragment
-from components.states import empty_state, unavailable_state
+from components.states import empty_state unavailable_state
 from config.settings import REGION_NAME
 from config.theme import COLORS, THEME
 from map_utils import (
@@ -639,11 +639,6 @@ def _chart(fig: go.Figure, height: int = 300) -> None:
     fig.update_xaxes(gridcolor=THEME.border, zeroline=False)
     fig.update_yaxes(gridcolor=THEME.border, zeroline=False)
     st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False})
-
-
-def _unavailable(title: str, message: str) -> None:
-    with st.container(border=True):
-        unavailable_state(title, message)
 
 
 def _title(title: str, description: str) -> None:
@@ -2097,12 +2092,12 @@ def _population_by_province(communes: list[dict]) -> pd.DataFrame:
 
 
 def render_trends(communes: list[dict], facilities: list[dict]) -> None:
-    _title("Trends & Historical Analysis", "Explore demographic evolution, healthcare infrastructure trends, environmental variations and historical territorial risk indicators across the TTA region.")
+    _title("Trends & Historical Analysis", "Évolution démographique de la région TTA sur les deux recensements officiels (RGPH 2014 → 2024) : variation globale, répartition par province et communes les plus dynamiques.")
     with st.container(border=True):
         st.markdown("**Historical Analysis Filters**")
         c1, c2 = st.columns([1, 2])
         with c1:
-            indicator = st.selectbox("Historical Indicator", ["Population Evolution", "Healthcare Infrastructure Evolution", "Healthcare Risk Score Evolution", "Healthcare Accessibility Evolution", "Weather and Environmental Trends"], key="trends_indicator")
+            indicator = st.selectbox("Historical Indicator", ["Population Evolution"], key="trends_indicator")
         with c2:
             st.selectbox("Reference years", ["2014 → 2024"], key="trends_period")
     total_2014 = sum(row.get("population_2014") or 0 for row in communes)
@@ -2114,7 +2109,7 @@ def render_trends(communes: list[dict], facilities: list[dict]) -> None:
             {"label": "Selected Period", "value": "2014 → 2024", "icon": "◷"},
             {"label": "Available Records", "value": 2, "description": "Années de référence valides.", "icon": "▤"},
             {"label": "Communes Covered", "value": len(communes), "icon": "◉"},
-            {"label": "Observed Variation", "value": f"{variation_pct:+.2f}%" if variation_pct is not None else "Not available", "icon": "↗"},
+            {"label": "Observed Variation", "value": f"{variation_pct:+.2f}%" if variation_pct is not None else "Non disponible", "icon": "↗"},
         ])
         st.markdown("### Historical Trends Overview")
         fig = go.Figure(go.Bar(x=["2014", "2024"], y=[total_2014, total_2024], marker_color=[COLORS["milieu"]["Rural"], THEME.turquoise], text=[_fmt(total_2014), _fmt(total_2024)], textposition="outside"))
@@ -2138,16 +2133,6 @@ def render_trends(communes: list[dict], facilities: list[dict]) -> None:
                     st.markdown(f"### {title}")
                     fig = go.Figure(go.Bar(x=[v for _, v in reversed(values)], y=[n for n, _ in reversed(values)], orientation="h", marker_color=color))
                     _chart(fig, 320)
-    else:
-        kpi_row([{ "label": "Selected Period", "value": "Not available", "icon": "◷"}, {"label": "Available Records", "value": "Not available", "icon": "▤"}, {"label": "Communes Covered", "value": "Not available", "icon": "◉"}, {"label": "Observed Variation", "value": "Not available", "icon": "↗"}])
-        _unavailable("Historical Trends Overview", "Cette série historique n’est pas encore intégrée. La comparaison démographique 2014 → 2024 reste disponible.")
-    _unavailable("Historical Territorial Risk Analysis", "Historical risk analysis is awaiting validated daily risk records from the risk-scoring pipeline.")
-    _unavailable("Environmental Trends", "Historical environmental observations are not yet available for this analysis.")
-    _unavailable("Temporal Activity Heatmap", "La heatmap reste désactivée jusqu’à l’intégration d’un jeu historique adapté.")
-    with st.container(border=True):
-        st.markdown("### Historical Data Coverage")
-        st.info("Population : observations de référence 2014 et 2024 disponibles. Les séries quotidiennes de risque, météo, accessibilité et évolution des établissements ne sont pas encore intégrées.")
-
 
 def _build_alerts_command_rows(
     communes: list[dict],
@@ -2836,4 +2821,3 @@ def render_monitoring(communes: list[dict], facilities: list[dict]) -> None:
         with st.container(border=True):
             st.markdown("### Data Integrity")
             st.success("Les identifiants communaux sont conservés comme chaînes et les établissements non affectés restent séparés des statistiques communales.")
-    _unavailable("Risk & Accessibility Pipeline", "Les métriques opérationnelles détaillées seront affichées après intégration des sorties validées de scoring et d’accessibilité.")

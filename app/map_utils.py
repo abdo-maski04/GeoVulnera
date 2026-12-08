@@ -1225,13 +1225,6 @@ def build_legend(
                             box-shadow: 0 4px 16px rgba(11,34,53,.15);">
                     {legend_content}
                 </div>
-                <div style="position: absolute; bottom: 20px; left: 20px; z-index: 9999;
-                            background: #EBF5FB; color: #1B4F72; border: 1px solid #AED6F1;
-                            border-radius: 8px; padding: 7px 14px; font: 12px/1.4 Inter, sans-serif;
-                            display: flex; align-items: center; gap: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);">
-                    <span style="font-weight: 700; font-size: 14px; color: #2878B5;">ℹ</span>
-                    <span>Validated risk and accessibility indicators are not yet available.</span>
-                </div>
                 {{% endmacro %}}
                 """
             )
