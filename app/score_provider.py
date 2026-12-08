@@ -32,6 +32,8 @@ try:  # exécution depuis la racine du dépôt
     from src.tta_risk.scoring.score import charger_config
     from src.tta_risk.scoring.score_global import (
         BORNES_DEFAUT,
+        TEMPS_MAX_DEFAUT,
+        TEMPS_MIN_DEFAUT,
         compute_score_global,
         niveau_global,
     )
@@ -39,6 +41,8 @@ except ImportError:  # pragma: no cover - exécution depuis app/ ou src/
     from tta_risk.scoring.score import charger_config  # type: ignore
     from tta_risk.scoring.score_global import (  # type: ignore
         BORNES_DEFAUT,
+        TEMPS_MAX_DEFAUT,
+        TEMPS_MIN_DEFAUT,
         compute_score_global,
         niveau_global,
     )
@@ -65,6 +69,8 @@ def config_score(chemin: str | Path | None = None) -> dict[str, Any]:
         "plancher": 0.60,
         "mode_danger": "strict",
         "arrondi": 2,
+        "temps_min_reference": TEMPS_MIN_DEFAUT,
+        "temps_max_reference": TEMPS_MAX_DEFAUT,
         "couleurs": dict(BORNES_DEFAUT),
     }
     try:
@@ -75,7 +81,13 @@ def config_score(chemin: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(bloc, Mapping):
         return defauts
     fusion = dict(defauts)
-    fusion.update({k: v for k, v in bloc.items() if k != "couleurs"})
+    fusion.update({k: v for k, v in bloc.items() if k not in {"couleurs", "bornes_accessibilite"}})
+    bornes_acc = bloc.get("bornes_accessibilite")
+    if isinstance(bornes_acc, Mapping):
+        if not _manquant(bornes_acc.get("temps_min_reference")):
+            fusion["temps_min_reference"] = float(bornes_acc["temps_min_reference"])
+        if not _manquant(bornes_acc.get("temps_max_reference")):
+            fusion["temps_max_reference"] = float(bornes_acc["temps_max_reference"])
     couleurs = dict(defauts["couleurs"])
     if isinstance(bloc.get("couleurs"), Mapping):
         couleurs.update({k: float(v) for k, v in bloc["couleurs"].items()})
@@ -92,29 +104,71 @@ def _ligne_vide(row: Any) -> bool:
     return False
 
 
+def _resolve_weather_inputs(row: Mapping[str, Any]) -> tuple[Any, Any, bool]:
+    """Résout `(rain_input, heat_input, weather_available)` en priorisant les métriques séparées.
+
+    Règles strictes :
+    - Si `rain_status` (resp. `heat_status`) est explicitement présent, il fait foi :
+      `'DATA_AVAILABLE'` utilise `rain_danger_score` (resp. `heat_danger_score`), et tout
+      autre statut reste manquant (jamais remplacé par l'ancien `rain_level`/`heat_level`).
+    - Le repli sur `rain_level`/`heat_level` n'a lieu que lorsque le statut séparé est absent
+      (compatibilité avec une base pré-migration `migrate_weather_metrics.sql`).
+    """
+    rain_status = row.get("rain_status")
+    heat_status = row.get("heat_status")
+    if rain_status is not None and _manquant_str(rain_status):
+        rain_status = None
+    if heat_status is not None and _manquant_str(heat_status):
+        heat_status = None
+
+    if rain_status is not None:
+        pluie = row.get("rain_danger_score") if str(rain_status) == "DATA_AVAILABLE" else None
+    else:
+        pluie = row.get("rain_danger_score")
+        if _manquant(pluie):
+            pluie = row.get("rain_level")
+
+    if heat_status is not None:
+        chaleur = row.get("heat_danger_score") if str(heat_status) == "DATA_AVAILABLE" else None
+    else:
+        chaleur = row.get("heat_danger_score")
+        if _manquant(chaleur):
+            chaleur = row.get("heat_level")
+
+    statut = row.get("data_status")
+    separated_ready = (
+        rain_status is not None
+        and heat_status is not None
+        and str(rain_status) == "DATA_AVAILABLE"
+        and str(heat_status) == "DATA_AVAILABLE"
+        and not _manquant(pluie)
+        and not _manquant(chaleur)
+    )
+    if separated_ready:
+        weather_ok = True
+    elif statut is not None and str(statut) != "DATA_AVAILABLE":
+        weather_ok = False
+    else:
+        weather_ok = True
+    return pluie, chaleur, weather_ok
+
+
 def score_calcule(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None):
     """Calcule le score global 0–100 **à la lecture**, sans base ni pipeline.
 
     Utilisé quand la colonne `score_global` n'existe pas en base (déploiement
-    sans migration SQL, sans modification d'Airflow). Le score historique
-    `danger × classe_trajet` n'est pas touché.
+    sans migration SQL, sans modification d'Airflow). Priorise `rain_danger_score`
+    et `heat_danger_score` avant tout repli sur `rain_level` / `heat_level`.
 
     Retourne `(score, niveau, detail)` ou `(None, None, {})` si les données
     nécessaires manquent (jamais 0 : une donnée absente n'est pas un risque nul).
     """
     if _ligne_vide(row):
         return None, None, {}
-    statut = row.get("data_status")
-    if statut is not None and str(statut) != "DATA_AVAILABLE":
+    pluie, chaleur, weather_ok = _resolve_weather_inputs(row)
+    if not weather_ok:
         return None, None, {}
     cfg = dict(config or config_score())
-
-    pluie = row.get("rain_danger_score")
-    if _manquant(pluie):
-        pluie = row.get("rain_level")
-    chaleur = row.get("heat_danger_score")
-    if _manquant(chaleur):
-        chaleur = row.get("heat_level")
     temps = row.get("temps_min")
     if _manquant(temps):
         return None, None, {}
@@ -126,10 +180,39 @@ def score_calcule(row: Mapping[str, Any] | None, config: Mapping[str, Any] | Non
         mode_danger=cfg.get("mode_danger", "strict"),
         alpha=float(cfg.get("alpha", 0.40)),
         plancher=float(cfg.get("plancher", 0.60)),
+        temps_min_reference=float(cfg.get("temps_min_reference", TEMPS_MIN_DEFAUT)),
+        temps_max_reference=float(cfg.get("temps_max_reference", TEMPS_MAX_DEFAUT)),
         arrondi=int(cfg.get("arrondi", 2)),
         bornes=cfg.get("couleurs"),
     )
     return score, niveau, detail
+
+
+def echelle_affichee(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None) -> str | None:
+    """Retourne l'échelle réelle du score affiché : `'0-100'`, `'0-9'` ou `None`."""
+    if _ligne_vide(row):
+        return None
+    cfg = dict(config or config_score())
+    if cfg.get("actif", True):
+        if not _manquant(row.get("score_global")):
+            return "0-100"
+        calcule, _, _ = score_calcule(row, cfg)
+        if calcule is not None:
+            return "0-100"
+    if not _manquant(row.get("score")):
+        return "0-9"
+    return None
+
+
+def format_score_affiche(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None) -> str:
+    """Formate le score sans jamais coller `/100` à un ancien score `0-9`."""
+    echelle = echelle_affichee(row, config)
+    val = score_affiche(row, config)
+    if echelle is None or val is None:
+        return "—"
+    if echelle == "0-100":
+        return f"{float(val):.1f}/100".replace(".", ",")
+    return f"{int(val)}/9"
 
 
 def score_affiche(row: Mapping[str, Any] | None, config: Mapping[str, Any] | None = None) -> float | int | None:
@@ -217,10 +300,15 @@ def libelle_score(row: Mapping[str, Any] | None, config: Mapping[str, Any] | Non
     return f"{valeur}/9 ({niveau_affiche(row, {**cfg, 'actif': False})})"
 
 
+def _manquant_str(valeur: Any) -> bool:
+    txt = str(valeur).strip().lower()
+    return not txt or txt in {"none", "nan", "null", "<na>"}
+
+
 def _manquant(valeur: Any) -> bool:
     if valeur is None:
         return True
     try:
-        return math.isnan(float(valeur))
+        return math.isnan(float(valeur)) or math.isinf(float(valeur))
     except (TypeError, ValueError):
         return True

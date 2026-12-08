@@ -100,8 +100,14 @@ def _format_population(value: object) -> str:
 
 
 BASE_MAP_CONFIGS: dict[str, dict[str, str | int]] = {
+    "standard": {
+        "name": "Standard (OpenStreetMap)",
+        "tiles": "OpenStreetMap",
+        "attr": '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        "max_zoom": 19,
+    },
     "light": {
-        "name": "Clair Professionnel (CARTO Light)",
+        "name": "CARTO Positron (Clair)",
         "tiles": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
@@ -113,12 +119,6 @@ BASE_MAP_CONFIGS: dict[str, dict[str, str | int]] = {
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
         "max_zoom": 20,
-    },
-    "standard": {
-        "name": "Standard (OpenStreetMap)",
-        "tiles": "OpenStreetMap",
-        "attr": '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        "max_zoom": 19,
     },
     "terrain": {
         "name": "Relief / Topographique (OpenTopoMap)",
@@ -270,7 +270,7 @@ def get_facility_div_icon(cat_key: str, size: int = 28):
     )
 
 
-def get_initial_map(base_map: str = "light", add_tile_layers: bool = True):
+def get_initial_map(base_map: str = "standard", add_tile_layers: bool = True):
     try:
         import folium
     except ImportError as exc:
@@ -279,7 +279,7 @@ def get_initial_map(base_map: str = "light", add_tile_layers: bool = True):
         ) from exc
 
     norm = str(base_map).strip().lower()
-    selected_key = "light"
+    selected_key = "standard"
     if norm in BASE_MAP_CONFIGS:
         selected_key = norm
     elif "voyager" in norm:

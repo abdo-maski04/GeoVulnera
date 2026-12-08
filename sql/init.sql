@@ -46,8 +46,6 @@ CREATE TABLE IF NOT EXISTS weather.risk_daily (
     score               SMALLINT          CHECK (score IN (0, 1, 2, 3, 4, 6, 9)),
     niveau              TEXT              CHECK (niveau IN ('vert', 'jaune', 'orange', 'rouge')),
     raison              TEXT              CHECK (raison IN ('pluie', 'chaleur', 'eloignement')),
-    -- Score global 0-100 (D-021 / D-022). Vit a cote de `score`, qui reste
-    -- la reference historique `danger * classe_trajet`. Voir sql/migrate_score_global.sql.
     score_global        NUMERIC(5,2)      CHECK (score_global IS NULL OR (score_global >= 0 AND score_global <= 100)),
     niveau_global       TEXT              CHECK (niveau_global IS NULL OR niveau_global IN ('vert', 'jaune', 'orange', 'rouge')),
     data_status            TEXT     NOT NULL DEFAULT 'DATA_AVAILABLE'
@@ -81,6 +79,9 @@ CREATE TABLE IF NOT EXISTS weather.risk_daily (
             AND niveau IS NULL
             AND raison IS NULL
         )
+    ),
+    CONSTRAINT risk_daily_score_global_coherence CHECK (
+        (score_global IS NULL) = (niveau_global IS NULL)
     )
 );
 

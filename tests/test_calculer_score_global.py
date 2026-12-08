@@ -112,3 +112,36 @@ def test_fusionner_references_complete_les_colonnes_absentes():
     out = fusionner_references(brut, references)
     assert "temps_min" in out.columns and "population_2024" in out.columns
     assert out["rain_level"].tolist() == [3, 0]
+
+
+def test_calculer_score_global_requete_s_adapte_au_schema_sans_perdre_meteo_separee():
+    from scripts.calculer_score_global import construire_requete_lecture
+
+    sql_legacy = construire_requete_lecture({"score", "niveau"})
+    assert "NULL::SMALLINT AS rain_danger_score" in sql_legacy
+    assert "NULL::SMALLINT AS heat_danger_score" in sql_legacy
+
+    sql_migrated = construire_requete_lecture(
+        {"score", "niveau", "rain_danger_score", "heat_danger_score", "rain_status", "heat_status"}
+    )
+    assert "r.rain_danger_score" in sql_migrated
+    assert "r.heat_danger_score" in sql_migrated
+
+    # Vérifie que construire() n'écrase pas rain_danger_score par rain_level quand rain_status existe
+    df = pd.DataFrame(
+        {
+            "commune_code": ["A", "B"],
+            "data_status": ["DATA_AVAILABLE", "DATA_INSUFFICIENT"],
+            "rain_level": [0, 3],
+            "heat_level": [3, 0],
+            "rain_danger_score": [3, None],
+            "heat_danger_score": [0, 2],
+            "rain_status": ["DATA_AVAILABLE", "DATA_UNAVAILABLE"],
+            "heat_status": ["DATA_AVAILABLE", "DATA_AVAILABLE"],
+            "temps_min": [120.2, 120.2],
+            "population_2024": [10_000, 10_000],
+        }
+    )
+    out = construire(df, config={})
+    assert out.loc[0, "score_global"] == 100.0
+    assert pd.isna(out.loc[1, "score_global"])  # rain_status=DATA_UNAVAILABLE ne doit pas retomber sur rain_level=3

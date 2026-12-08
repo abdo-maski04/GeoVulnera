@@ -299,6 +299,48 @@ class WeatherAnalyticsTests(unittest.TestCase):
         # Restaurer le mode opérationnel par défaut
         st.session_state["wm_pending_analysis_mode"] = "operational"
 
+    def test_separated_weather_scores_prevent_false_winter_heat_alerts(self):
+        records = [
+            {
+                "commune_code": "MA-01-331-0103",
+                "forecast_issued_on": "2026-12-08",
+                "target_date": "2026-12-08",
+                "precip_mm": 0.0,
+                "tmax_c": 21.0,
+                "rain_level": 0,
+                "heat_level": 3,
+                "danger": 3,
+                "dominant": "heat",
+                "classe_trajet": 1,
+                "score": 3,
+                "niveau": "orange",
+                "rain_danger_score": 0,
+                "heat_danger_score": 0,
+                "rain_status": "DATA_AVAILABLE",
+                "heat_status": "DATA_AVAILABLE",
+                "score_global": 0.0,
+                "niveau_global": "vert",
+                "raison": "chaleur",
+                "data_status": "DATA_AVAILABLE",
+                "rain_p65": 5.0,
+                "rain_p80": 10.0,
+                "rain_p90": 20.0,
+                "heat_p65": 19.0,
+                "heat_p80": 20.0,
+                "heat_p90": 20.8,
+                "ann_heat_p80": 29.0,
+                "ann_heat_p90": 32.2,
+                "ann_heat_p95": 35.0,
+            }
+        ]
+        ds = wdl.build_weather_gis_dataset(raw_records=records, source_status="CONNECTED")
+        df = build_date_commune_dataframe(ds, "2026-12-08")
+        kpis = compute_weather_kpis(ds, df, "2026-12-08")
+        alerts = build_alert_center_rows(df, "2026-12-08")
+        self.assertEqual(kpis["heat_p80_exceedances"], 0)
+        self.assertEqual(kpis["alerted_communes"], 0)
+        self.assertTrue(alerts.empty)
+
 
 if __name__ == "__main__":
     unittest.main()

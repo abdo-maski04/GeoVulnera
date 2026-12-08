@@ -19,9 +19,11 @@ from jinja2 import Template
 
 try:
     from components.icons import lucide_svg, title_with_icon
+    from components.perf import rerun_app, rerun_fragment, run_fragment
     from map_utils import geojson_bounds, get_facility_div_icon, render_map
 except ImportError:
     from app.components.icons import lucide_svg, title_with_icon
+    from app.components.perf import rerun_app, rerun_fragment, run_fragment
     from app.map_utils import geojson_bounds, get_facility_div_icon, render_map
 
 try:
@@ -64,7 +66,13 @@ def find_commune_at_lat_lon(lat: float, lon: float, geojson: dict) -> str | None
 
 
 BASEMAP_TILES = {
-    "Clair Professionnel": {
+    "OpenStreetMap": {
+        "tiles": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "attr": "&copy; OpenStreetMap contributors",
+        "subdomains": "abc",
+        "max_zoom": 19,
+    },
+    "CARTO Positron (Clair)": {
         "tiles": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
         "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
         "subdomains": "abcd",
@@ -254,7 +262,9 @@ def render_health_map(
     st.session_state.setdefault("hm_province_select", "Toutes les provinces")
     st.session_state.setdefault("hm_commune_select", "Aucune commune sélectionnée")
     st.session_state.setdefault("hm_thematic_select", "Milieu territorial")
-    st.session_state.setdefault("hm_basemap_select", "Clair Professionnel")
+    st.session_state.setdefault("hm_basemap_select", "OpenStreetMap")
+    if st.session_state["hm_basemap_select"] not in BASEMAP_TILES:
+        st.session_state["hm_basemap_select"] = "OpenStreetMap"
     st.session_state.setdefault("hm_show_hosp", True)
     st.session_state.setdefault("hm_show_essp", False)
     st.session_state.setdefault("hm_show_pharm", True)
@@ -303,499 +313,502 @@ def render_health_map(
         unsafe_allow_html=True,
     )
 
-    active_code: str | None = st.session_state["health_map_selected_commune_code"]
-    provinces_list = sorted({str(c.get("province")) for c in communes if c.get("province")})
-    province_options = ["Toutes les provinces"] + provinces_list
+    def _render_health_map_workspace() -> None:
+        active_code: str | None = st.session_state["health_map_selected_commune_code"]
+        provinces_list = sorted({str(c.get("province")) for c in communes if c.get("province")})
+        province_options = ["Toutes les provinces"] + provinces_list
 
-    col_controls, col_map, col_fiche = st.columns([0.85, 2.65, 0.95], gap="medium")
+        col_controls, col_map, col_fiche = st.columns([0.85, 2.65, 0.95], gap="medium")
 
-    # COLONNE GAUCHE — Contrôles, filtres et couches SIG
-    with col_controls:
-        with st.container(border=True, key="hm_controls_card"):
-            st.markdown(title_with_icon("sliders-horizontal", "Contrôles & Couches SIG", tone="blue", size=18, tile_size=32), unsafe_allow_html=True)
+        # COLONNE GAUCHE — Contrôles, filtres et couches SIG
+        with col_controls:
+            with st.container(border=True, key="hm_controls_card"):
+                st.markdown(title_with_icon("sliders-horizontal", "Contrôles & Couches SIG", tone="blue", size=18, tile_size=32), unsafe_allow_html=True)
 
-            selected_province = st.selectbox(
-                "Province :",
-                province_options,
-                index=province_options.index(st.session_state["hm_province_select"])
-                if st.session_state["hm_province_select"] in province_options
-                else 0,
-                key="hm_province_select",
-            )
-
-            if selected_province != "Toutes les provinces":
-                filtered_communes_prov = [
-                    c for c in communes if str(c.get("province")) == selected_province
-                ]
-            else:
-                filtered_communes_prov = communes
-
-            commune_name_to_code = {
-                str(c.get("name_fr", "")): str(c.get("commune_code", ""))
-                for c in filtered_communes_prov
-                if c.get("name_fr")
-            }
-            commune_names_sorted = ["Aucune commune sélectionnée"] + sorted(commune_name_to_code.keys())
-
-            active_commune_name = "Aucune commune sélectionnée"
-            if active_code:
-                match_comm = next(
-                    (c for c in communes if str(c.get("commune_code")) == active_code),
-                    None,
+                selected_province = st.selectbox(
+                    "Province :",
+                    province_options,
+                    index=province_options.index(st.session_state["hm_province_select"])
+                    if st.session_state["hm_province_select"] in province_options
+                    else 0,
+                    key="hm_province_select",
                 )
-                if match_comm and match_comm.get("name_fr") in commune_name_to_code:
-                    active_commune_name = str(match_comm.get("name_fr"))
 
-            selected_commune_name = st.selectbox(
-                "Commune :",
-                commune_names_sorted,
-                index=commune_names_sorted.index(active_commune_name)
-                if active_commune_name in commune_names_sorted
-                else 0,
-                key="hm_commune_select",
-            )
-            if selected_commune_name != active_commune_name:
-                st.session_state["health_map_selected_commune_code"] = (
-                    None
-                    if selected_commune_name == "Aucune commune sélectionnée"
-                    else commune_name_to_code.get(selected_commune_name)
-                )
-                st.rerun()
+                if selected_province != "Toutes les provinces":
+                    filtered_communes_prov = [
+                        c for c in communes if str(c.get("province")) == selected_province
+                    ]
+                else:
+                    filtered_communes_prov = communes
 
-            selected_thematic = st.selectbox(
-                "Thématique :",
-                THEMATIC_CHOICES,
-                index=THEMATIC_CHOICES.index(st.session_state["hm_thematic_select"])
-                if st.session_state["hm_thematic_select"] in THEMATIC_CHOICES
-                else 0,
-                key="hm_thematic_select",
-            )
-
-            basemap_names = list(BASEMAP_TILES.keys())
-            selected_basemap = st.selectbox(
-                "Fond cartographique :",
-                basemap_names,
-                index=basemap_names.index(st.session_state["hm_basemap_select"])
-                if st.session_state["hm_basemap_select"] in basemap_names
-                else 0,
-                key="hm_basemap_select",
-            )
-
-            st.markdown("<div class='hm-section-label'>Couches d'équipements</div>", unsafe_allow_html=True)
-            show_hosp = st.checkbox("Hôpitaux publics (16)", value=st.session_state["hm_show_hosp"], key="hm_show_hosp")
-            show_essp = st.checkbox("Soins primaires ESSP", value=st.session_state["hm_show_essp"], key="hm_show_essp")
-            show_pharm = st.checkbox("Pharmacies validées", value=st.session_state["hm_show_pharm"], key="hm_show_pharm")
-            show_clinics = st.checkbox("Cliniques & spécialisés", value=st.session_state["hm_show_clinics"], key="hm_show_clinics")
-
-            legend_html = build_health_map_legend_html(
-                selected_thematic,
-                show_hosp=show_hosp,
-                show_essp=show_essp,
-                show_pharm=show_pharm,
-                show_clinics=show_clinics,
-            )
-            st.markdown(legend_html, unsafe_allow_html=True)
-
-            if st.button("Réinitialiser les filtres", key="hm_btn_reset", use_container_width=True):
-                st.session_state["health_map_selected_commune_code"] = None
-                st.session_state["hm_province_select"] = "Toutes les provinces"
-                st.session_state["hm_commune_select"] = "Aucune commune sélectionnée"
-                st.session_state["hm_thematic_select"] = "Milieu territorial"
-                st.session_state["hm_basemap_select"] = "Clair Professionnel"
-                st.session_state["hm_show_hosp"] = True
-                st.session_state["hm_show_essp"] = False
-                st.session_state["hm_show_pharm"] = True
-                st.session_state["hm_show_clinics"] = True
-                st.rerun()
-
-    # COLONNE CENTRE — Carte interactive dominante + légende Folium intégrée
-    with col_map:
-        if active_code:
-            target_comm = next((c for c in communes if str(c.get("commune_code")) == active_code), None)
-            if target_comm and target_comm.get("centroid_lat") and target_comm.get("centroid_lon"):
-                map_center = [target_comm["centroid_lat"], target_comm["centroid_lon"]]
-                map_zoom = 11
-            else:
-                map_center, map_zoom = [35.25, -5.35], 8.5
-        elif selected_province != "Toutes les provinces":
-            prov_communes = [c for c in communes if str(c.get("province")) == selected_province]
-            lats = [c["centroid_lat"] for c in prov_communes if c.get("centroid_lat")]
-            lons = [c["centroid_lon"] for c in prov_communes if c.get("centroid_lon")]
-            if lats and lons:
-                map_center = [sum(lats) / len(lats), sum(lons) / len(lons)]
-                map_zoom = 9.5
-            else:
-                map_center, map_zoom = [35.25, -5.35], 8.5
-        else:
-            map_center, map_zoom = [35.25, -5.35], 8.5
-
-        fmap = folium.Map(
-            location=map_center,
-            zoom_start=map_zoom,
-            tiles=None,
-            control_scale=True,
-        )
-        tile_cfg = BASEMAP_TILES.get(selected_basemap, BASEMAP_TILES["Clair Professionnel"])
-        folium.TileLayer(
-            tiles=tile_cfg["tiles"],
-            name=selected_basemap,
-            attr=tile_cfg["attr"],
-            subdomains=tile_cfg.get("subdomains", "abcd"),
-            max_zoom=tile_cfg.get("max_zoom", 19),
-            control=False,
-        ).add_to(fmap)
-        Fullscreen(position="topleft", title="Plein Écran SIG", title_cancel="Quitter").add_to(fmap)
-
-        commune_data_by_code = {str(c["commune_code"]): c for c in communes}
-        prov_codes = (
-            {str(c["commune_code"]) for c in filtered_communes_prov}
-            if selected_province != "Toutes les provinces"
-            else set(commune_data_by_code.keys())
-        )
-
-        def style_fn(feature: dict[str, Any]) -> dict[str, Any]:
-            code = str(feature.get("properties", {}).get("commune_code", "")).strip()
-            is_active = active_code is not None and code == active_code
-            in_prov = code in prov_codes
-            row = commune_data_by_code.get(code)
-            fill_col = _get_commune_choropleth_color(row, selected_thematic) if in_prov else "#E6EBEF"
-            return {
-                "fillColor": fill_col,
-                "fillOpacity": 0.92 if is_active else (0.78 if in_prov else 0.25),
-                "color": WELLNEST_PALETTE["navy"] if is_active else "#FFFFFF",
-                "weight": 3.4 if is_active else 1.0,
-                "lineJoin": "round",
-                "lineCap": "round",
-                "opacity": 1.0,
-            }
-
-        folium.GeoJson(
-            commune_geojson,
-            name="Communes TTA",
-            smooth_factor=0,
-            style_function=style_fn,
-            tooltip=folium.GeoJsonTooltip(
-                fields=["name_fr", "commune_code", "province", "population_2024"],
-                aliases=["Commune :", "Code :", "Province :", "Population 2024 :"],
-                localize=True,
-                sticky=True,
-            ),
-        ).add_to(fmap)
-
-        valid_facilities = [
-            f
-            for f in facilities
-            if f.get("has_gps") is True
-            and f.get("validation_status") not in ("OUTSIDE_REGION_TERRITORY", "RECONCILED_PUBLIC_DUPLICATE")
-        ]
-        if selected_province != "Toutes les provinces":
-            valid_facilities = [f for f in valid_facilities if str(f.get("commune_code")) in prov_codes]
-
-        if show_hosp:
-            hosp_layer = folium.FeatureGroup(name="Hôpitaux Publics (16)")
-            hosp_pts = [
-                f
-                for f in valid_facilities
-                if f.get("facility_tier") == "PUBLIC_CORE"
-                and f.get("validation_status") == "OFFICIAL_MINISTRY"
-                and f.get("lat")
-                and f.get("lon")
-            ]
-            for p in hosp_pts:
-                folium.Marker(
-                    location=[p["lat"], p["lon"]],
-                    icon=get_facility_div_icon("pub_hospital", size=28),
-                    tooltip=f"<strong>{html.escape(p.get('name', 'Hôpital Public'))}</strong><br/>{html.escape(p.get('commune_name_official', ''))} ({html.escape(p.get('province', ''))})",
-                ).add_to(hosp_layer)
-            hosp_layer.add_to(fmap)
-
-        def _add_cluster_geojson(
-            layer_name: str,
-            pts: list[dict[str, Any]],
-            default_label: str,
-            fill_col: str,
-            cluster_radius: int,
-        ) -> None:
-            if not pts:
-                return
-            cluster = MarkerCluster(
-                name=layer_name,
-                options={"maxClusterRadius": cluster_radius, "disableClusteringAtZoom": 13},
-            )
-            features = [
-                {
-                    "type": "Feature",
-                    "geometry": {"type": "Point", "coordinates": [float(p["lon"]), float(p["lat"])]},
-                    "properties": {
-                        "name": str(p.get("name") or default_label),
-                        "commune": str(p.get("commune_name_official") or ""),
-                    },
+                commune_name_to_code = {
+                    str(c.get("name_fr", "")): str(c.get("commune_code", ""))
+                    for c in filtered_communes_prov
+                    if c.get("name_fr")
                 }
-                for p in pts
-            ]
+                commune_names_sorted = ["Aucune commune sélectionnée"] + sorted(commune_name_to_code.keys())
+
+                active_commune_name = "Aucune commune sélectionnée"
+                if active_code:
+                    match_comm = next(
+                        (c for c in communes if str(c.get("commune_code")) == active_code),
+                        None,
+                    )
+                    if match_comm and match_comm.get("name_fr") in commune_name_to_code:
+                        active_commune_name = str(match_comm.get("name_fr"))
+
+                selected_commune_name = st.selectbox(
+                    "Commune :",
+                    commune_names_sorted,
+                    index=commune_names_sorted.index(active_commune_name)
+                    if active_commune_name in commune_names_sorted
+                    else 0,
+                    key="hm_commune_select",
+                )
+                if selected_commune_name != active_commune_name:
+                    st.session_state["health_map_selected_commune_code"] = (
+                        None
+                        if selected_commune_name == "Aucune commune sélectionnée"
+                        else commune_name_to_code.get(selected_commune_name)
+                    )
+                    rerun_fragment()
+
+                selected_thematic = st.selectbox(
+                    "Thématique :",
+                    THEMATIC_CHOICES,
+                    index=THEMATIC_CHOICES.index(st.session_state["hm_thematic_select"])
+                    if st.session_state["hm_thematic_select"] in THEMATIC_CHOICES
+                    else 0,
+                    key="hm_thematic_select",
+                )
+
+                basemap_names = list(BASEMAP_TILES.keys())
+                selected_basemap = st.selectbox(
+                    "Fond cartographique :",
+                    basemap_names,
+                    index=basemap_names.index(st.session_state["hm_basemap_select"])
+                    if st.session_state["hm_basemap_select"] in basemap_names
+                    else 0,
+                    key="hm_basemap_select",
+                )
+
+                st.markdown("<div class='hm-section-label'>Couches d'équipements</div>", unsafe_allow_html=True)
+                show_hosp = st.checkbox("Hôpitaux publics (16)", key="hm_show_hosp")
+                show_essp = st.checkbox("Soins primaires ESSP", key="hm_show_essp")
+                show_pharm = st.checkbox("Pharmacies validées", key="hm_show_pharm")
+                show_clinics = st.checkbox("Cliniques & spécialisés", key="hm_show_clinics")
+
+                legend_html = build_health_map_legend_html(
+                    selected_thematic,
+                    show_hosp=show_hosp,
+                    show_essp=show_essp,
+                    show_pharm=show_pharm,
+                    show_clinics=show_clinics,
+                )
+                st.markdown(legend_html, unsafe_allow_html=True)
+
+                if st.button("Réinitialiser les filtres", key="hm_btn_reset", use_container_width=True):
+                    st.session_state["health_map_selected_commune_code"] = None
+                    st.session_state["hm_province_select"] = "Toutes les provinces"
+                    st.session_state["hm_commune_select"] = "Aucune commune sélectionnée"
+                    st.session_state["hm_thematic_select"] = "Milieu territorial"
+                    st.session_state["hm_basemap_select"] = "OpenStreetMap"
+                    st.session_state["hm_show_hosp"] = True
+                    st.session_state["hm_show_essp"] = False
+                    st.session_state["hm_show_pharm"] = True
+                    st.session_state["hm_show_clinics"] = True
+                    rerun_fragment()
+
+        # COLONNE CENTRE — Carte interactive dominante + légende Folium intégrée
+        with col_map:
+            if active_code:
+                target_comm = next((c for c in communes if str(c.get("commune_code")) == active_code), None)
+                if target_comm and target_comm.get("centroid_lat") and target_comm.get("centroid_lon"):
+                    map_center = [target_comm["centroid_lat"], target_comm["centroid_lon"]]
+                    map_zoom = 11
+                else:
+                    map_center, map_zoom = [35.25, -5.35], 8.5
+            elif selected_province != "Toutes les provinces":
+                prov_communes = [c for c in communes if str(c.get("province")) == selected_province]
+                lats = [c["centroid_lat"] for c in prov_communes if c.get("centroid_lat")]
+                lons = [c["centroid_lon"] for c in prov_communes if c.get("centroid_lon")]
+                if lats and lons:
+                    map_center = [sum(lats) / len(lats), sum(lons) / len(lons)]
+                    map_zoom = 9.5
+                else:
+                    map_center, map_zoom = [35.25, -5.35], 8.5
+            else:
+                map_center, map_zoom = [35.25, -5.35], 8.5
+
+            fmap = folium.Map(
+                location=map_center,
+                zoom_start=map_zoom,
+                tiles=None,
+                control_scale=True,
+            )
+            tile_cfg = BASEMAP_TILES.get(selected_basemap, BASEMAP_TILES["OpenStreetMap"])
+            folium.TileLayer(
+                tiles=tile_cfg["tiles"],
+                name=selected_basemap,
+                attr=tile_cfg["attr"],
+                subdomains=tile_cfg.get("subdomains", "abcd"),
+                max_zoom=tile_cfg.get("max_zoom", 19),
+                control=False,
+            ).add_to(fmap)
+            Fullscreen(position="topleft", title="Plein Écran SIG", title_cancel="Quitter").add_to(fmap)
+
+            commune_data_by_code = {str(c["commune_code"]): c for c in communes}
+            prov_codes = (
+                {str(c["commune_code"]) for c in filtered_communes_prov}
+                if selected_province != "Toutes les provinces"
+                else set(commune_data_by_code.keys())
+            )
+
+            def style_fn(feature: dict[str, Any]) -> dict[str, Any]:
+                code = str(feature.get("properties", {}).get("commune_code", "")).strip()
+                is_active = active_code is not None and code == active_code
+                in_prov = code in prov_codes
+                row = commune_data_by_code.get(code)
+                fill_col = _get_commune_choropleth_color(row, selected_thematic) if in_prov else "#E6EBEF"
+                return {
+                    "fillColor": fill_col,
+                    "fillOpacity": 0.92 if is_active else (0.78 if in_prov else 0.25),
+                    "color": WELLNEST_PALETTE["navy"] if is_active else "#FFFFFF",
+                    "weight": 3.4 if is_active else 1.0,
+                    "lineJoin": "round",
+                    "lineCap": "round",
+                    "opacity": 1.0,
+                }
+
             folium.GeoJson(
-                {"type": "FeatureCollection", "features": features},
-                name=layer_name,
-                marker=folium.CircleMarker(
-                    radius=5.0,
-                    color="#FFFFFF",
-                    weight=1.4,
-                    fill=True,
-                    fill_color=fill_col,
-                    fill_opacity=0.9,
-                ),
+                commune_geojson,
+                name="Communes TTA",
+                smooth_factor=0,
+                style_function=style_fn,
                 tooltip=folium.GeoJsonTooltip(
-                    fields=["name", "commune"],
-                    aliases=["Structure :", "Commune :"],
+                    fields=["name_fr", "commune_code", "province", "population_2024"],
+                    aliases=["Commune :", "Code :", "Province :", "Population 2024 :"],
+                    localize=True,
                     sticky=True,
                 ),
-            ).add_to(cluster)
-            cluster.add_to(fmap)
+            ).add_to(fmap)
 
-        if show_essp:
-            essp_pts = [
+            valid_facilities = [
                 f
-                for f in valid_facilities
-                if f.get("facility_tier") == "PUBLIC_CORE"
-                and f.get("category_code") in ("CSU-1", "CSU-2", "CSR-1", "CSR-2", "DR")
-                and f.get("lat")
-                and f.get("lon")
+                for f in facilities
+                if f.get("has_gps") is True
+                and f.get("validation_status") not in ("OUTSIDE_REGION_TERRITORY", "RECONCILED_PUBLIC_DUPLICATE")
             ]
-            _add_cluster_geojson("Soins Primaires ESSP", essp_pts, "Centre de Santé", "#2563EB", 30)
+            if selected_province != "Toutes les provinces":
+                valid_facilities = [f for f in valid_facilities if str(f.get("commune_code")) in prov_codes]
 
-        if show_pharm:
-            pharm_pts = [
-                f
-                for f in valid_facilities
-                if f.get("facility_tier") == "PRIVATE_VALID"
-                and f.get("category_code") == "PHARMACY"
-                and f.get("lat")
-                and f.get("lon")
-            ]
-            _add_cluster_geojson("Pharmacies Validées", pharm_pts, "Pharmacie", "#27966F", 35)
-
-        if show_clinics:
-            clinics_pts = [
-                f
-                for f in valid_facilities
-                if f.get("facility_tier") == "PRIVATE_VALID"
-                and f.get("category_code") in ("CLINIC", "DOCTOR", "LABORATORY", "HOSP_OSM_OTHER")
-                and f.get("lat")
-                and f.get("lon")
-            ]
-            _add_cluster_geojson("Cliniques & Spécialisés", clinics_pts, "Clinique/Cabinet", "#43A8A4", 30)
-
-        scope_features = [
-            feat for feat in commune_geojson.get("features", [])
-            if (
-                active_code is not None
-                and str((feat.get("properties") or {}).get("commune_code", "")).strip() == active_code
-            )
-            or (
-                active_code is None
-                and str((feat.get("properties") or {}).get("commune_code", "")).strip() in prov_codes
-            )
-        ]
-        bounds = geojson_bounds({"type": "FeatureCollection", "features": scope_features or commune_geojson.get("features", [])})
-        if bounds:
-            fmap.fit_bounds(bounds, padding=(10, 10))
-
-        map_output = render_map(
-            fmap,
-            height=740,
-            key="health_map_interactive_canvas",
-            returned_objects=["last_active_drawing", "last_clicked"],
-        )
-
-        if map_output:
-            last_clicked = map_output.get("last_clicked")
-            last_drawing = map_output.get("last_active_drawing")
-            click_signature = None
-            if isinstance(last_clicked, dict) and last_clicked.get("lat") is not None:
-                click_signature = f"{last_clicked.get('lat'):.6f}_{last_clicked.get('lng'):.6f}"
-            elif isinstance(last_drawing, dict):
-                click_signature = str(last_drawing.get("properties", {}).get("commune_code", ""))
-
-            if click_signature and click_signature != st.session_state.get("_health_map_last_click_sig"):
-                st.session_state["_health_map_last_click_sig"] = click_signature
-                clicked_code = None
-                if isinstance(last_drawing, dict):
-                    props = last_drawing.get("properties") or {}
-                    if props.get("commune_code"):
-                        clicked_code = str(props["commune_code"]).strip()
-                if not clicked_code and isinstance(last_clicked, dict):
-                    c_lat, c_lng = last_clicked.get("lat"), last_clicked.get("lng")
-                    if c_lat is not None and c_lng is not None:
-                        clicked_code = find_commune_at_lat_lon(c_lat, c_lng, commune_geojson)
-                if clicked_code and clicked_code != active_code:
-                    st.session_state["health_map_selected_commune_code"] = clicked_code
-                    st.rerun()
-
-    # COLONNE DROITE — Fiche Territoriale Sanitaire
-    with col_fiche:
-        with st.container(border=True, key="hm_fiche_card"):
-            st.markdown(title_with_icon("heart-pulse", "Fiche Territoriale Sanitaire", badge="RSC-TTA", tone="aqua", size=18, tile_size=32), unsafe_allow_html=True)
-
-            selected_row = (
-                next((c for c in communes if str(c.get("commune_code")) == active_code), None)
-                if active_code
-                else None
-            )
-
-            if selected_row:
-                c_name = selected_row.get("name_fr", "Commune")
-                c_code = selected_row.get("commune_code", "")
-                c_prov = selected_row.get("province", "")
-                c_milieu = str(selected_row.get("milieu", "Rural")).strip().capitalize()
-                c_pop = selected_row.get("population_2024", 0) or 0
-                c_hosp = selected_row.get("pub_hospitals", 0) or 0
-                c_primary = selected_row.get("pub_primary_total", 0) or 0
-                c_csu = selected_row.get("pub_csu", 0) or 0
-                c_csr = selected_row.get("pub_csr", 0) or 0
-                c_dr = selected_row.get("pub_dr", 0) or 0
-                c_pharm = selected_row.get("osm_pharmacies_mapped", 0) or 0
-                c_clin = selected_row.get("osm_clinics_mapped", 0) or 0
-                c_ratio_prim = selected_row.get("primary_care_per_10k", 0.0) or 0.0
-                c_ratio_pharm = selected_row.get("pharmacy_per_10k", 0.0) or 0.0
-
-                milieu_badge = (
-                    ("#1E3A52", "#FFFFFF")
-                    if c_milieu == "Urbain"
-                    else ("#D9F5F3", "#1E3A52")
-                    if c_milieu == "Mixte"
-                    else ("#EAEEF1", "#1B2B3A")
-                )
-
-                pct_hosp = min(100, int((c_hosp / 3.0) * 100)) if c_hosp > 0 else 0
-                pct_prim = min(100, int((c_primary / 6.0) * 100)) if c_primary > 0 else 0
-                pct_pharm = min(100, int((c_pharm / 20.0) * 100)) if c_pharm > 0 else 0
-                pct_clin = min(100, int((c_clin / 5.0) * 100)) if c_clin > 0 else 0
-
-                st.markdown(
-                    f"""
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                        <div style="font-size:17px;font-weight:700;color:#1B2B3A;">{html.escape(c_name)}</div>
-                        <span style="background:{milieu_badge[0]};color:{milieu_badge[1]};font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;">
-                            {html.escape(c_milieu)}
-                        </span>
-                    </div>
-                    <div style="font-size:12px;color:#7C8B99;margin-bottom:12px;">
-                        <strong>Province :</strong> {html.escape(c_prov)} &nbsp;·&nbsp; <strong>Pop. 2024 :</strong> {c_pop:,} hab.
-                    </div>
-
-                    <div class="hm-section-label" style="color:#1E3A52;">1. Équipements publics officiels</div>
-                    <div style="margin-bottom:8px;">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
-                            <span style="color:#7C8B99;">Hôpitaux publics :</span>
-                            <strong style="color:#CE5252;">{c_hosp}</strong>
-                        </div>
-                        <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
-                            <div style="background:#CE5252;width:{pct_hosp}%;height:100%;"></div>
-                        </div>
-                    </div>
-                    <div style="margin-bottom:10px;">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
-                            <span style="color:#7C8B99;">CSU / CSR / DR :</span>
-                            <strong style="color:#1E3A52;">{c_primary}</strong>
-                        </div>
-                        <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
-                            <div style="background:#1E3A52;width:{pct_prim}%;height:100%;"></div>
-                        </div>
-                        <div style="font-size:10.5px;color:#7C8B99;margin-top:3px;">
-                            CSU : {c_csu} · CSR : {c_csr} · DR : {c_dr}
-                        </div>
-                    </div>
-
-                    <div class="hm-section-label" style="color:#1E3A52;">2. Pharmacies & cliniques privées (OSM)</div>
-                    <div style="margin-bottom:8px;">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
-                            <span style="color:#7C8B99;">Pharmacies :</span>
-                            <strong style="color:#27966F;">{c_pharm}</strong>
-                        </div>
-                        <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
-                            <div style="background:#27966F;width:{pct_pharm}%;height:100%;"></div>
-                        </div>
-                    </div>
-                    <div style="margin-bottom:10px;">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
-                            <span style="color:#7C8B99;">Cliniques & cabinets :</span>
-                            <strong style="color:#1E3A52;">{c_clin}</strong>
-                        </div>
-                        <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
-                            <div style="background:#8BE3E0;width:{pct_clin}%;height:100%;"></div>
-                        </div>
-                    </div>
-
-                    <div style="background:#F4F7F9;border:1px solid #E6EBEF;border-radius:12px;padding:10px 12px;margin-top:10px;">
-                        <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;">
-                            <span style="color:#7C8B99;">Soins primaires / 10k hab. :</span>
-                            <strong style="color:{'#CE5252' if c_ratio_prim < 1.0 else '#1E3A52'};">{c_ratio_prim:.2f}</strong>
-                        </div>
-                        <div style="display:flex;justify-content:space-between;font-size:11.5px;">
-                            <span style="color:#7C8B99;">Pharmacies / 10k hab. :</span>
-                            <strong style="color:#27966F;">{c_ratio_pharm:.2f}</strong>
-                        </div>
-                    </div>
-                    """.replace(",", " "),
-                    unsafe_allow_html=True,
-                )
-
-                if st.button("Ouvrir le profil complet →", key="hm_cta_details", type="primary", use_container_width=True):
-                    st.session_state["details_commune"] = f"{c_name} · {c_prov} · {c_code}"
-                    st.session_state["pending_navigation_page"] = "Commune Details"
-                    st.rerun()
-            else:
-                reg_hosp = sum(
-                    1
-                    for f in facilities
+            if show_hosp:
+                hosp_layer = folium.FeatureGroup(name="Hôpitaux Publics (16)")
+                hosp_pts = [
+                    f
+                    for f in valid_facilities
                     if f.get("facility_tier") == "PUBLIC_CORE"
                     and f.get("validation_status") == "OFFICIAL_MINISTRY"
-                ) or sum(c.get("pub_hospitals", 0) or 0 for c in communes)
-                reg_essp = sum(
-                    1
-                    for f in facilities
+                    and f.get("lat")
+                    and f.get("lon")
+                ]
+                for p in hosp_pts:
+                    folium.Marker(
+                        location=[p["lat"], p["lon"]],
+                        icon=get_facility_div_icon("pub_hospital", size=28),
+                        tooltip=f"<strong>{html.escape(p.get('name', 'Hôpital Public'))}</strong><br/>{html.escape(p.get('commune_name_official', ''))} ({html.escape(p.get('province', ''))})",
+                    ).add_to(hosp_layer)
+                hosp_layer.add_to(fmap)
+
+            def _add_cluster_geojson(
+                layer_name: str,
+                pts: list[dict[str, Any]],
+                default_label: str,
+                fill_col: str,
+                cluster_radius: int,
+            ) -> None:
+                if not pts:
+                    return
+                cluster = MarkerCluster(
+                    name=layer_name,
+                    options={"maxClusterRadius": cluster_radius, "disableClusteringAtZoom": 13},
+                )
+                features = [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [float(p["lon"]), float(p["lat"])]},
+                        "properties": {
+                            "name": str(p.get("name") or default_label),
+                            "commune": str(p.get("commune_name_official") or ""),
+                        },
+                    }
+                    for p in pts
+                ]
+                folium.GeoJson(
+                    {"type": "FeatureCollection", "features": features},
+                    name=layer_name,
+                    marker=folium.CircleMarker(
+                        radius=5.0,
+                        color="#FFFFFF",
+                        weight=1.4,
+                        fill=True,
+                        fill_color=fill_col,
+                        fill_opacity=0.9,
+                    ),
+                    tooltip=folium.GeoJsonTooltip(
+                        fields=["name", "commune"],
+                        aliases=["Structure :", "Commune :"],
+                        sticky=True,
+                    ),
+                ).add_to(cluster)
+                cluster.add_to(fmap)
+
+            if show_essp:
+                essp_pts = [
+                    f
+                    for f in valid_facilities
                     if f.get("facility_tier") == "PUBLIC_CORE"
                     and f.get("category_code") in ("CSU-1", "CSU-2", "CSR-1", "CSR-2", "DR")
-                ) or sum(c.get("pub_primary_total", 0) or 0 for c in communes)
-                reg_pharm = sum(
-                    1
-                    for f in facilities
+                    and f.get("lat")
+                    and f.get("lon")
+                ]
+                _add_cluster_geojson("Soins Primaires ESSP", essp_pts, "Centre de Santé", "#2563EB", 30)
+
+            if show_pharm:
+                pharm_pts = [
+                    f
+                    for f in valid_facilities
                     if f.get("facility_tier") == "PRIVATE_VALID"
                     and f.get("category_code") == "PHARMACY"
-                ) or sum(c.get("osm_pharmacies_mapped", 0) or 0 for c in communes)
-                pin_badge = (
-                    "<span style='display:inline-flex;width:44px;height:44px;border-radius:12px;"
-                    "background:#E8F8F6;align-items:center;justify-content:center;'>"
-                    f"{lucide_svg('map-pin', size=22, color='#0D5C75', stroke_width=1.85)}</span>"
+                    and f.get("lat")
+                    and f.get("lon")
+                ]
+                _add_cluster_geojson("Pharmacies Validées", pharm_pts, "Pharmacie", "#27966F", 35)
+
+            if show_clinics:
+                clinics_pts = [
+                    f
+                    for f in valid_facilities
+                    if f.get("facility_tier") == "PRIVATE_VALID"
+                    and f.get("category_code") in ("CLINIC", "DOCTOR", "LABORATORY", "HOSP_OSM_OTHER")
+                    and f.get("lat")
+                    and f.get("lon")
+                ]
+                _add_cluster_geojson("Cliniques & Spécialisés", clinics_pts, "Clinique/Cabinet", "#43A8A4", 30)
+
+            scope_features = [
+                feat for feat in commune_geojson.get("features", [])
+                if (
+                    active_code is not None
+                    and str((feat.get("properties") or {}).get("commune_code", "")).strip() == active_code
                 )
-                st.markdown(
-                    f"""
-                    <div style="background:#F4F7F9;border:1px dashed #E6EBEF;border-radius:14px;padding:34px 16px 24px;text-align:center;color:#7C8B99;margin-top:20px;">
-                        {pin_badge}<div style="height:10px;"></div>
-                        <div style="font-weight:700;color:#1B2B3A;font-size:1rem;margin-bottom:6px;">
-                            Sélectionnez une commune
-                        </div>
-                        <p style="font-size:0.82rem;line-height:1.5;margin:0 0 14px;color:#7C8B99;">
-                            Cliquez directement sur une commune sur la carte ou sélectionnez-la à gauche pour consulter sa fiche sanitaire et démographique.
-                        </p>
-                        <div style="font-size:0.75rem;color:#0D5C75;background:#D9F5F3;padding:4px 12px;border-radius:999px;display:inline-block;font-weight:700;margin-bottom:16px;">
-                            RSC-TTA · {len(communes)} Communes
-                        </div>
-                        <div style="border-top:1px solid #E6EBEF;padding-top:12px;text-align:left;font-size:12px;display:flex;flex-direction:column;gap:7px;">
-                            <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <span style="color:#64748B;">Hôpitaux publics</span>
-                                <strong style="color:#0D5C75;">{reg_hosp:,}</strong>
-                            </div>
-                            <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <span style="color:#64748B;">Centres ESSP</span>
-                                <strong style="color:#0D5C75;">{reg_essp:,}</strong>
-                            </div>
-                            <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <span style="color:#64748B;">Pharmacies validées</span>
-                                <strong style="color:#0D5C75;">{reg_pharm:,}</strong>
-                            </div>
-                        </div>
-                    </div>
-                    """.replace(",", " "),
-                    unsafe_allow_html=True,
+                or (
+                    active_code is None
+                    and str((feat.get("properties") or {}).get("commune_code", "")).strip() in prov_codes
                 )
+            ]
+            bounds = geojson_bounds({"type": "FeatureCollection", "features": scope_features or commune_geojson.get("features", [])})
+            if bounds:
+                fmap.fit_bounds(bounds, padding=(10, 10))
+
+            map_output = render_map(
+                fmap,
+                height=740,
+                key="health_map_interactive_canvas",
+                returned_objects=["last_active_drawing", "last_clicked"],
+            )
+
+            if map_output:
+                last_clicked = map_output.get("last_clicked")
+                last_drawing = map_output.get("last_active_drawing")
+                click_signature = None
+                if isinstance(last_clicked, dict) and last_clicked.get("lat") is not None:
+                    click_signature = f"{last_clicked.get('lat'):.6f}_{last_clicked.get('lng'):.6f}"
+                elif isinstance(last_drawing, dict):
+                    click_signature = str(last_drawing.get("properties", {}).get("commune_code", ""))
+
+                if click_signature and click_signature != st.session_state.get("_health_map_last_click_sig"):
+                    st.session_state["_health_map_last_click_sig"] = click_signature
+                    clicked_code = None
+                    if isinstance(last_drawing, dict):
+                        props = last_drawing.get("properties") or {}
+                        if props.get("commune_code"):
+                            clicked_code = str(props["commune_code"]).strip()
+                    if not clicked_code and isinstance(last_clicked, dict):
+                        c_lat, c_lng = last_clicked.get("lat"), last_clicked.get("lng")
+                        if c_lat is not None and c_lng is not None:
+                            clicked_code = find_commune_at_lat_lon(c_lat, c_lng, commune_geojson)
+                    if clicked_code and clicked_code != active_code:
+                        st.session_state["health_map_selected_commune_code"] = clicked_code
+                        rerun_fragment()
+
+        # COLONNE DROITE — Fiche Territoriale Sanitaire
+        with col_fiche:
+            with st.container(border=True, key="hm_fiche_card"):
+                st.markdown(title_with_icon("heart-pulse", "Fiche Territoriale Sanitaire", badge="RSC-TTA", tone="aqua", size=18, tile_size=32), unsafe_allow_html=True)
+
+                selected_row = (
+                    next((c for c in communes if str(c.get("commune_code")) == active_code), None)
+                    if active_code
+                    else None
+                )
+
+                if selected_row:
+                    c_name = selected_row.get("name_fr", "Commune")
+                    c_code = selected_row.get("commune_code", "")
+                    c_prov = selected_row.get("province", "")
+                    c_milieu = str(selected_row.get("milieu", "Rural")).strip().capitalize()
+                    c_pop = selected_row.get("population_2024", 0) or 0
+                    c_hosp = selected_row.get("pub_hospitals", 0) or 0
+                    c_primary = selected_row.get("pub_primary_total", 0) or 0
+                    c_csu = selected_row.get("pub_csu", 0) or 0
+                    c_csr = selected_row.get("pub_csr", 0) or 0
+                    c_dr = selected_row.get("pub_dr", 0) or 0
+                    c_pharm = selected_row.get("osm_pharmacies_mapped", 0) or 0
+                    c_clin = selected_row.get("osm_clinics_mapped", 0) or 0
+                    c_ratio_prim = selected_row.get("primary_care_per_10k", 0.0) or 0.0
+                    c_ratio_pharm = selected_row.get("pharmacy_per_10k", 0.0) or 0.0
+
+                    milieu_badge = (
+                        ("#1E3A52", "#FFFFFF")
+                        if c_milieu == "Urbain"
+                        else ("#D9F5F3", "#1E3A52")
+                        if c_milieu == "Mixte"
+                        else ("#EAEEF1", "#1B2B3A")
+                    )
+
+                    pct_hosp = min(100, int((c_hosp / 3.0) * 100)) if c_hosp > 0 else 0
+                    pct_prim = min(100, int((c_primary / 6.0) * 100)) if c_primary > 0 else 0
+                    pct_pharm = min(100, int((c_pharm / 20.0) * 100)) if c_pharm > 0 else 0
+                    pct_clin = min(100, int((c_clin / 5.0) * 100)) if c_clin > 0 else 0
+
+                    st.markdown(
+                        f"""
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                            <div style="font-size:17px;font-weight:700;color:#1B2B3A;">{html.escape(c_name)}</div>
+                            <span style="background:{milieu_badge[0]};color:{milieu_badge[1]};font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;">
+                                {html.escape(c_milieu)}
+                            </span>
+                        </div>
+                        <div style="font-size:12px;color:#7C8B99;margin-bottom:12px;">
+                            <strong>Province :</strong> {html.escape(c_prov)} &nbsp;·&nbsp; <strong>Pop. 2024 :</strong> {c_pop:,} hab.
+                        </div>
+
+                        <div class="hm-section-label" style="color:#1E3A52;">1. Équipements publics officiels</div>
+                        <div style="margin-bottom:8px;">
+                            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+                                <span style="color:#7C8B99;">Hôpitaux publics :</span>
+                                <strong style="color:#CE5252;">{c_hosp}</strong>
+                            </div>
+                            <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
+                                <div style="background:#CE5252;width:{pct_hosp}%;height:100%;"></div>
+                            </div>
+                        </div>
+                        <div style="margin-bottom:10px;">
+                            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+                                <span style="color:#7C8B99;">CSU / CSR / DR :</span>
+                                <strong style="color:#1E3A52;">{c_primary}</strong>
+                            </div>
+                            <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
+                                <div style="background:#1E3A52;width:{pct_prim}%;height:100%;"></div>
+                            </div>
+                            <div style="font-size:10.5px;color:#7C8B99;margin-top:3px;">
+                                CSU : {c_csu} · CSR : {c_csr} · DR : {c_dr}
+                            </div>
+                        </div>
+
+                        <div class="hm-section-label" style="color:#1E3A52;">2. Pharmacies & cliniques privées (OSM)</div>
+                        <div style="margin-bottom:8px;">
+                            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+                                <span style="color:#7C8B99;">Pharmacies :</span>
+                                <strong style="color:#27966F;">{c_pharm}</strong>
+                            </div>
+                            <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
+                                <div style="background:#27966F;width:{pct_pharm}%;height:100%;"></div>
+                            </div>
+                        </div>
+                        <div style="margin-bottom:10px;">
+                            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+                                <span style="color:#7C8B99;">Cliniques & cabinets :</span>
+                                <strong style="color:#1E3A52;">{c_clin}</strong>
+                            </div>
+                            <div style="background:#EAEEF1;border-radius:6px;height:7px;overflow:hidden;">
+                                <div style="background:#8BE3E0;width:{pct_clin}%;height:100%;"></div>
+                            </div>
+                        </div>
+
+                        <div style="background:#F4F7F9;border:1px solid #E6EBEF;border-radius:12px;padding:10px 12px;margin-top:10px;">
+                            <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;">
+                                <span style="color:#7C8B99;">Soins primaires / 10k hab. :</span>
+                                <strong style="color:{'#CE5252' if c_ratio_prim < 1.0 else '#1E3A52'};">{c_ratio_prim:.2f}</strong>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;font-size:11.5px;">
+                                <span style="color:#7C8B99;">Pharmacies / 10k hab. :</span>
+                                <strong style="color:#27966F;">{c_ratio_pharm:.2f}</strong>
+                            </div>
+                        </div>
+                        """.replace(",", " "),
+                        unsafe_allow_html=True,
+                    )
+
+                    if st.button("Ouvrir le profil complet →", key="hm_cta_details", type="primary", use_container_width=True):
+                        st.session_state["details_commune"] = f"{c_name} · {c_prov} · {c_code}"
+                        st.session_state["pending_navigation_page"] = "Commune Details"
+                        rerun_app()
+                else:
+                    reg_hosp = sum(
+                        1
+                        for f in facilities
+                        if f.get("facility_tier") == "PUBLIC_CORE"
+                        and f.get("validation_status") == "OFFICIAL_MINISTRY"
+                    ) or sum(c.get("pub_hospitals", 0) or 0 for c in communes)
+                    reg_essp = sum(
+                        1
+                        for f in facilities
+                        if f.get("facility_tier") == "PUBLIC_CORE"
+                        and f.get("category_code") in ("CSU-1", "CSU-2", "CSR-1", "CSR-2", "DR")
+                    ) or sum(c.get("pub_primary_total", 0) or 0 for c in communes)
+                    reg_pharm = sum(
+                        1
+                        for f in facilities
+                        if f.get("facility_tier") == "PRIVATE_VALID"
+                        and f.get("category_code") == "PHARMACY"
+                    ) or sum(c.get("osm_pharmacies_mapped", 0) or 0 for c in communes)
+                    pin_badge = (
+                        "<span style='display:inline-flex;width:44px;height:44px;border-radius:12px;"
+                        "background:#E8F8F6;align-items:center;justify-content:center;'>"
+                        f"{lucide_svg('map-pin', size=22, color='#0D5C75', stroke_width=1.85)}</span>"
+                    )
+                    st.markdown(
+                        f"""
+                        <div style="background:#F4F7F9;border:1px dashed #E6EBEF;border-radius:14px;padding:34px 16px 24px;text-align:center;color:#7C8B99;margin-top:20px;">
+                            {pin_badge}<div style="height:10px;"></div>
+                            <div style="font-weight:700;color:#1B2B3A;font-size:1rem;margin-bottom:6px;">
+                                Sélectionnez une commune
+                            </div>
+                            <p style="font-size:0.82rem;line-height:1.5;margin:0 0 14px;color:#7C8B99;">
+                                Cliquez directement sur une commune sur la carte ou sélectionnez-la à gauche pour consulter sa fiche sanitaire et démographique.
+                            </p>
+                            <div style="font-size:0.75rem;color:#0D5C75;background:#D9F5F3;padding:4px 12px;border-radius:999px;display:inline-block;font-weight:700;margin-bottom:16px;">
+                                RSC-TTA · {len(communes)} Communes
+                            </div>
+                            <div style="border-top:1px solid #E6EBEF;padding-top:12px;text-align:left;font-size:12px;display:flex;flex-direction:column;gap:7px;">
+                                <div style="display:flex;justify-content:space-between;align-items:center;">
+                                    <span style="color:#64748B;">Hôpitaux publics</span>
+                                    <strong style="color:#0D5C75;">{reg_hosp:,}</strong>
+                                </div>
+                                <div style="display:flex;justify-content:space-between;align-items:center;">
+                                    <span style="color:#64748B;">Centres ESSP</span>
+                                    <strong style="color:#0D5C75;">{reg_essp:,}</strong>
+                                </div>
+                                <div style="display:flex;justify-content:space-between;align-items:center;">
+                                    <span style="color:#64748B;">Pharmacies validées</span>
+                                    <strong style="color:#0D5C75;">{reg_pharm:,}</strong>
+                                </div>
+                            </div>
+                        </div>
+                        """.replace(",", " "),
+                        unsafe_allow_html=True,
+                    )
+
+    run_fragment(_render_health_map_workspace)

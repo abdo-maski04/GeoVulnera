@@ -142,3 +142,53 @@ def test_pas_de_score_sans_temps_de_trajet():
     from app.score_provider import score_calcule
 
     assert score_calcule(ligne)[0] is None
+
+
+def test_priorite_indicateurs_meteo_separes_et_absence_melange_echelles():
+    from app.score_provider import echelle_affichee, format_score_affiche, score_calcule
+
+    # 1. rain_danger_score & heat_danger_score priment sur rain_level & heat_level
+    ligne_separee = {
+        "data_status": "DATA_INSUFFICIENT",  # ex. été sans seuil 24h
+        "rain_level": None,
+        "heat_level": 3,
+        "rain_danger_score": 0,
+        "heat_danger_score": 3,
+        "rain_status": "DATA_AVAILABLE",
+        "heat_status": "DATA_AVAILABLE",
+        "temps_min": 120.2,
+    }
+    s, niv, detail = score_calcule(ligne_separee)
+    assert s == 100.0
+    assert niv == "rouge"
+    assert detail["R"] == 0.0 and detail["H"] == 1.0
+
+    # 2. Si rain_status == DATA_UNAVAILABLE, ne jamais retomber sur rain_level
+    ligne_pluie_indisp = {
+        **ligne_separee,
+        "rain_level": 3,
+        "rain_danger_score": None,
+        "rain_status": "DATA_UNAVAILABLE",
+        "data_status": "DATA_AVAILABLE",
+    }
+    s_ind, niv_ind, detail_ind = score_calcule(ligne_pluie_indisp)
+    assert s_ind is None
+    assert niv_ind is None
+    assert detail_ind["R"] is None
+    assert detail_ind["M"] is None
+
+    # 3. Aucun mélange d'échelles : un score historique 0-9 reste formaté en /9 (jamais /100)
+    assert echelle_affichee(LIGNE_HISTORIQUE) == "0-9"
+    assert format_score_affiche(LIGNE_HISTORIQUE) == "6/9"
+    assert echelle_affichee(LIGNE_GLOBALE) == "0-100"
+    assert format_score_affiche(LIGNE_GLOBALE) == "87,3/100"
+
+
+def test_coherence_score_global_et_niveau_global_sql():
+    init_sql = Path("sql/init.sql").read_text(encoding="utf-8")
+    mig_sql = Path("sql/migrate_score_global.sql").read_text(encoding="utf-8")
+    for sql_txt in (init_sql, mig_sql):
+        assert "score_global" in sql_txt
+        assert "niveau_global" in sql_txt
+        assert "risk_daily_score_global_coherence" in sql_txt
+        assert "(score_global IS NULL) = (niveau_global IS NULL)" in sql_txt

@@ -45,20 +45,43 @@ from src.tta_risk.scoring.score_global import (  # noqa: E402
 CHEMIN_TEMPS = RACINE / "data" / "processed" / "travel_time_TTA_2024.csv"
 CHEMIN_COMMUNES = RACINE / "data" / "processed" / "communes_TTA_2024.csv"
 
-REQUETE_LECTURE = """
-SELECT r.commune_code,
-       r.forecast_issued_on,
-       r.target_date,
-       r.data_status,
-       r.rain_level,
-       r.heat_level,
-       r.danger,
-       r.score,
-       r.niveau
-FROM weather.risk_daily r
-{where}
-ORDER BY r.target_date, r.commune_code
-"""
+REQUETE_LECTURE_COLONNES_BASE = [
+    "r.commune_code",
+    "r.forecast_issued_on",
+    "r.target_date",
+    "r.data_status",
+    "r.rain_level",
+    "r.heat_level",
+    "r.danger",
+    "r.score",
+    "r.niveau",
+]
+
+REQUETE_LECTURE_COLONNES_METEO = (
+    ("rain_danger_score", "SMALLINT"),
+    ("heat_danger_score", "SMALLINT"),
+    ("rain_status", "TEXT"),
+    ("heat_status", "TEXT"),
+)
+
+
+def construire_requete_lecture(risk_cols: set[str], where: str = "") -> str:
+    """Construit le SELECT sur `weather.risk_daily` en lisant les colonnes météo si migrées."""
+    select_cols = list(REQUETE_LECTURE_COLONNES_BASE)
+    for col, sql_type in REQUETE_LECTURE_COLONNES_METEO:
+        if col in risk_cols:
+            select_cols.append(f"r.{col}")
+        else:
+            select_cols.append(f"NULL::{sql_type} AS {col}")
+    return (
+        "SELECT "
+        + ",\n       ".join(select_cols)
+        + "\nFROM weather.risk_daily r\n"
+        + f"{where}\nORDER BY r.target_date, r.commune_code\n"
+    )
+
+
+REQUETE_LECTURE = construire_requete_lecture(set(), "{where}")
 
 
 def charger_references(
@@ -99,9 +122,17 @@ def construire(df: pd.DataFrame, config: dict | None = None) -> pd.DataFrame:
     bornes_temps = bloc.get("bornes_accessibilite", {}) or {}
 
     travail = df.copy()
-    if "rain_danger_score" not in travail.columns or travail["rain_danger_score"].isna().all():
+    has_rain_status = "rain_status" in travail.columns and travail["rain_status"].notna().any()
+    has_heat_status = "heat_status" in travail.columns and travail["heat_status"].notna().any()
+
+    if "rain_danger_score" not in travail.columns:
         travail["rain_danger_score"] = travail.get("rain_level")
-    if "heat_danger_score" not in travail.columns or travail["heat_danger_score"].isna().all():
+    elif not has_rain_status and travail["rain_danger_score"].isna().all():
+        travail["rain_danger_score"] = travail.get("rain_level")
+
+    if "heat_danger_score" not in travail.columns:
+        travail["heat_danger_score"] = travail.get("heat_level")
+    elif not has_heat_status and travail["heat_danger_score"].isna().all():
         travail["heat_danger_score"] = travail.get("heat_level")
 
     calcule = ajouter_colonnes_score_global(
@@ -119,8 +150,15 @@ def construire(df: pd.DataFrame, config: dict | None = None) -> pd.DataFrame:
 
     resultat = df.copy()
     statut = resultat.get("data_status")
+    sep_ok = (
+        (travail["rain_status"] == "DATA_AVAILABLE") & (travail["heat_status"] == "DATA_AVAILABLE")
+        if has_rain_status and has_heat_status
+        else pd.Series(False, index=resultat.index)
+    )
     indisponible = (
-        statut.isna() | (statut != "DATA_AVAILABLE") if statut is not None else pd.Series(False, index=resultat.index)
+        (statut.isna() | (statut != "DATA_AVAILABLE")) & ~sep_ok
+        if statut is not None
+        else pd.Series(False, index=resultat.index)
     )
     for colonne in ("score_global", "niveau_global", "M", "A"):
         valeurs = calcule[colonne].astype(object)
@@ -200,7 +238,16 @@ def main(argv: list[str] | None = None) -> int:
 
         with get_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(REQUETE_LECTURE.format(where=where), {"date": args.date} if args.date else None)
+                cur.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'weather' AND table_name = 'risk_daily'
+                    """
+                )
+                risk_cols = {str(r[0]) for r in cur.fetchall()}
+                requete = construire_requete_lecture(risk_cols, where=where)
+                cur.execute(requete, {"date": args.date} if args.date else None)
                 colonnes = [c.name for c in cur.description]
                 brut = pd.DataFrame(cur.fetchall(), columns=colonnes)
             if brut.empty:

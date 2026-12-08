@@ -329,6 +329,16 @@ WHERE EXCLUDED.data_status = 'DATA_AVAILABLE'
    OR weather.risk_daily.data_status <> 'DATA_AVAILABLE';
 """
 
+upsert_risk_reset_global_query = upsert_risk_query.replace(
+    "    computed_at   = now()",
+    "    score_global  = NULL,\n    niveau_global = NULL,\n    computed_at   = now()",
+)
+
+upsert_risk_extended_reset_global_query = upsert_risk_extended_query.replace(
+    "    computed_at            = now()",
+    "    score_global           = NULL,\n    niveau_global          = NULL,\n    computed_at            = now()",
+)
+
 
 def _infer_legacy_status(df: pd.DataFrame) -> pd.Series:
     has_danger = df["danger"].notna() if "danger" in df.columns else pd.Series(False, index=df.index)
@@ -385,15 +395,16 @@ def load_risk_rows(rows):
     )
     with get_connection() as conn:
         with conn.cursor() as cursor:
-            use_ext = False
-            if has_ext_rows:
-                db_cols = _get_table_columns(cursor, "weather", "risk_daily")
-                use_ext = all(col in db_cols for col in COLONNES_RISK_METEO_EXTRA)
+            db_cols = _get_table_columns(cursor, "weather", "risk_daily") if normalized else set()
+            use_ext = has_ext_rows and all(col in db_cols for col in COLONNES_RISK_METEO_EXTRA)
+            has_v3_cols = {"score_global", "niveau_global"}.issubset(db_cols)
             if use_ext:
-                cursor.executemany(upsert_risk_extended_query, normalized)
+                query = upsert_risk_extended_reset_global_query if has_v3_cols else upsert_risk_extended_query
+                cursor.executemany(query, normalized)
             else:
                 legacy_rows = [row[: len(COLONNES_RISK)] for row in normalized]
-                cursor.executemany(upsert_risk_query, legacy_rows)
+                query = upsert_risk_reset_global_query if has_v3_cols else upsert_risk_query
+                cursor.executemany(query, legacy_rows)
         conn.commit()
     return len(normalized)
 

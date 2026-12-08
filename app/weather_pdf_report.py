@@ -19,18 +19,44 @@ from weather_data_loader import RISK_SCORE_COLORS, UNAVAILABLE_COLOR
 
 
 def _libelle_score_row(row) -> str:
-    """Libellé du score affiché (D-021) : « 87,3/100 (rouge) », jamais « x/9 »."""
+    """Libellé du score affiché (D-021) : « 87,3/100 (rouge) » ou repli explicite."""
     try:
         from score_provider import libelle_score
 
         return libelle_score(row)
     except Exception:
-        score = row.get("score")
-        if score is None or pd.isna(score):
-            return "Indisp."
-        return f"{int(score)}/9"
+        try:
+            from app.score_provider import libelle_score
+
+            return libelle_score(row)
+        except Exception:
+            score = row.get("score")
+            if score is None or pd.isna(score):
+                return "Indisp."
+            return f"{int(score)}/9"
 
 
+def _niveau_et_couleur_row(row) -> tuple[str, str]:
+    """Retourne `(niveau_texte, hex_color)` cohérents avec l'échelle réellement affichée."""
+    try:
+        from score_provider import couleur_affichee, echelle_affichee, niveau_affiche
+    except Exception:
+        try:
+            from app.score_provider import couleur_affichee, echelle_affichee, niveau_affiche
+        except Exception:
+            echelle = None
+            niveau_affiche = couleur_affichee = None  # type: ignore
+
+    if echelle_affichee is not None and niveau_affiche is not None and couleur_affichee is not None:
+        echelle = echelle_affichee(row)
+        if echelle is not None:
+            niv = niveau_affiche(row)
+            col = couleur_affichee(row)
+            return str(niv or row.get("data_status") or ""), col
+
+    if row.get("data_status") == "DATA_AVAILABLE" and pd.notna(row.get("score")):
+        return str(row.get("niveau") or ""), RISK_SCORE_COLORS.get(int(row["score"]), UNAVAILABLE_COLOR)
+    return str(row.get("data_status") or "DATA_UNAVAILABLE"), UNAVAILABLE_COLOR
 def _fmt_num(val: Any, suffix: str = "", digits: int = 1) -> str:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return "Indisp."
@@ -173,13 +199,14 @@ def generate_weather_pdf_report(
             if top10_df is not None and not top10_df.empty:
                 top_rows = [["Commune", "Province", "Pluie (mm)", "Tmax (°C)", "Score", "Niveau / Statut", "ABHL"]]
                 for _, row in top10_df.iterrows():
+                    niv_coherent, _ = _niveau_et_couleur_row(row)
                     top_rows.append([
                         str(row.get("name_fr") or ""),
                         str(row.get("province") or ""),
                         _fmt_num(row.get("precip_mm"), "", 1),
                         _fmt_num(row.get("tmax_c"), "", 1),
                         _libelle_score_row(row),
-                        str(row.get("niveau") or row.get("data_status") or ""),
+                        niv_coherent,
                         "Oui" if row.get("flood_zone_overlap") else "Non",
                     ])
                 tbl_top = ax_top.table(cellText=top_rows, cellLoc="left", loc="upper center",
@@ -244,9 +271,15 @@ def generate_weather_pdf_report(
                 ax_ts.set_xticks([])
                 ax_ts.set_yticks([])
 
-            # Subplot 2 : Distribution des scores combinés (0–9)
+            # Subplot 2 : Distribution des scores (0–100 ou 0–9 selon échelle active)
             ax_sc = fig2.add_axes([0.55, 0.70, 0.39, 0.19])
-            ax_sc.set_title("Distribution du score combiné (0–9)", fontsize=9.5, fontweight="bold", color="#0F172A")
+            is_v3_dist = distributions.get("score_scale") == "0-100"
+            ax_sc.set_title(
+                "Distribution du score global (0–100)" if is_v3_dist else "Distribution du score combiné (0–9)",
+                fontsize=9.5,
+                fontweight="bold",
+                color="#0F172A",
+            )
             score_dist = distributions.get("score_distribution") or []
             if score_dist and any(item["communes"] > 0 for item in score_dist):
                 labels = [item["score"] for item in score_dist]
@@ -261,17 +294,14 @@ def generate_weather_pdf_report(
                 ax_sc.set_xticks([])
                 ax_sc.set_yticks([])
 
-            # Subplot 3 : Carte vectorielle des 146 communes (coloriée par score ou gris neutre)
+            # Subplot 3 : Carte vectorielle des 146 communes (cohérente avec le score affiché)
             ax_map = fig2.add_axes([0.08, 0.33, 0.43, 0.31])
             ax_map.set_title("Carte synthétique — Risque combiné & ABHL", fontsize=9.5, fontweight="bold", color="#0F172A")
             color_by_code: dict[str, str] = {}
             if not df_date.empty:
                 for _, row in df_date.iterrows():
                     code = str(row["commune_code"])
-                    if row.get("data_status") == "DATA_AVAILABLE" and pd.notna(row.get("score")):
-                        color_by_code[code] = RISK_SCORE_COLORS.get(int(row["score"]), UNAVAILABLE_COLOR)
-                    else:
-                        color_by_code[code] = UNAVAILABLE_COLOR
+                    _, color_by_code[code] = _niveau_et_couleur_row(row)
 
             c_patches, c_colors = _extract_polygon_patches(dataset.get("geojson"), color_by_code, UNAVAILABLE_COLOR)
             if c_patches:

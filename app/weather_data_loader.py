@@ -58,7 +58,12 @@ def _couleur_score(record) -> str | None:
 
         return couleur_affichee(record)
     except Exception:  # pragma: no cover
-        return None
+        try:
+            from app.score_provider import couleur_affichee
+
+            return couleur_affichee(record)
+        except Exception:
+            return None
 
 
 def _libelle_score(record) -> str | None:
@@ -68,9 +73,41 @@ def _libelle_score(record) -> str | None:
 
         return libelle_score(record)
     except Exception:  # pragma: no cover
-        return None
+        try:
+            from app.score_provider import libelle_score
+
+            return libelle_score(record)
+        except Exception:
+            return None
 
 
+def _niveau_score(record) -> str | None:
+    """Niveau correspondant au score réellement affiché (`vert`/`jaune`/`orange`/`rouge`)."""
+    try:
+        from score_provider import niveau_affiche
+
+        return niveau_affiche(record)
+    except Exception:  # pragma: no cover
+        try:
+            from app.score_provider import niveau_affiche
+
+            return niveau_affiche(record)
+        except Exception:
+            return None
+
+
+def _echelle_score(record) -> str | None:
+    try:
+        from score_provider import echelle_affichee
+
+        return echelle_affichee(record)
+    except Exception:  # pragma: no cover
+        try:
+            from app.score_provider import echelle_affichee
+
+            return echelle_affichee(record)
+        except Exception:
+            return None
 RISK_SCORE_COLORS = {
     0: "#10B981",
     1: "#F59E0B",
@@ -344,17 +381,58 @@ def _query_postgres_weather_rows() -> tuple[str, list[dict[str, Any]], str | Non
                 """
             )
             risk_cols = {row[0] for row in cursor.fetchall()}
+            cursor.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'weather' AND table_name = 'thresholds'
+                """
+            )
+            thr_cols = {row[0] for row in cursor.fetchall()}
+            has_ext_thr_cols = {
+                "rain_3d_p65", "rain_3d_p80", "rain_3d_p90",
+                "ann_heat_p80", "ann_heat_p90", "ann_heat_p95",
+            }.issubset(thr_cols)
+            thr_ext_select = (
+                "t.rain_3d_p65, t.rain_3d_p80, t.rain_3d_p90, "
+                "t.ann_heat_p80, t.ann_heat_p90, t.ann_heat_p95"
+                if has_ext_thr_cols
+                else "NULL::double precision AS rain_3d_p65, NULL::double precision AS rain_3d_p80, "
+                "NULL::double precision AS rain_3d_p90, NULL::double precision AS ann_heat_p80, "
+                "NULL::double precision AS ann_heat_p90, NULL::double precision AS ann_heat_p95"
+            )
 
             if risk_cols:
                 cursor.execute("SELECT max(forecast_issued_on) FROM weather.risk_daily")
                 latest_issued = cursor.fetchone()[0]
                 if latest_issued is not None:
                     has_status_col = "data_status" in risk_cols
+                    has_v3_cols = {"score_global", "niveau_global"}.issubset(risk_cols)
+                    has_weather_cols = {
+                        "rain_danger_score",
+                        "heat_danger_score",
+                        "rain_status",
+                        "heat_status",
+                    }.issubset(risk_cols)
                     status_expr = (
                         "r.data_status"
                         if has_status_col
                         else "CASE WHEN r.danger IS NOT NULL AND r.score IS NOT NULL "
                         "THEN 'DATA_AVAILABLE' ELSE 'DATA_UNAVAILABLE' END"
+                    )
+                    v3_select = (
+                        "r.score_global, r.niveau_global"
+                        if has_v3_cols
+                        else "NULL::numeric(5,2) AS score_global, NULL::text AS niveau_global"
+                    )
+                    weather_select = (
+                        "r.rain_danger_score, r.heat_danger_score, r.rain_status, r.heat_status, "
+                        "r.rain_quality, r.rain_pattern, r.precip_24h, r.precip_forecast_3d"
+                        if has_weather_cols
+                        else "NULL::smallint AS rain_danger_score, NULL::smallint AS heat_danger_score, "
+                        "NULL::text AS rain_status, NULL::text AS heat_status, "
+                        "NULL::text AS rain_quality, NULL::text AS rain_pattern, "
+                        "NULL::real AS precip_24h, NULL::real AS precip_forecast_3d"
                     )
                     query = f"""
                         SELECT r.commune_code,
@@ -369,11 +447,14 @@ def _query_postgres_weather_rows() -> tuple[str, list[dict[str, Any]], str | Non
                                r.classe_trajet,
                                r.score,
                                r.niveau,
+                               {v3_select},
+                               {weather_select},
                                r.raison,
                                {status_expr} AS data_status,
                                r.computed_at,
                                t.rain_p65, t.rain_p80, t.rain_p90,
-                               t.heat_p65, t.heat_p80, t.heat_p90
+                               t.heat_p65, t.heat_p80, t.heat_p90,
+                               {thr_ext_select}
                         FROM weather.risk_daily r
                         LEFT JOIN weather.thresholds t
                                ON t.commune_code = r.commune_code
@@ -407,6 +488,16 @@ def _query_postgres_weather_rows() -> tuple[str, list[dict[str, Any]], str | Non
                        NULL::smallint AS classe_trajet,
                        NULL::smallint AS score,
                        NULL::text AS niveau,
+                       NULL::numeric(5,2) AS score_global,
+                       NULL::text AS niveau_global,
+                       NULL::smallint AS rain_danger_score,
+                       NULL::smallint AS heat_danger_score,
+                       NULL::text AS rain_status,
+                       NULL::text AS heat_status,
+                       NULL::text AS rain_quality,
+                       NULL::text AS rain_pattern,
+                       NULL::real AS precip_24h,
+                       NULL::real AS precip_forecast_3d,
                        NULL::text AS raison,
                        'DATA_UNAVAILABLE'::text AS data_status,
                        f.ingested_at AS computed_at,
@@ -461,15 +552,31 @@ def _normalize_weather_record(raw: dict[str, Any]) -> dict[str, Any]:
         "classe_trajet": _clean_int(raw.get("classe_trajet")),
         "score": _clean_int(raw.get("score")),
         "niveau": _clean_str(raw.get("niveau")),
+        "score_global": _clean_float(raw.get("score_global")),
+        "niveau_global": _clean_str(raw.get("niveau_global")),
+        "rain_danger_score": _clean_int(raw.get("rain_danger_score")),
+        "heat_danger_score": _clean_int(raw.get("heat_danger_score")),
+        "rain_status": _clean_str(raw.get("rain_status")),
+        "heat_status": _clean_str(raw.get("heat_status")),
+        "rain_quality": _clean_str(raw.get("rain_quality")),
+        "rain_pattern": _clean_str(raw.get("rain_pattern")),
+        "precip_24h": _clean_float(raw.get("precip_24h")),
+        "precip_forecast_3d": _clean_float(raw.get("precip_forecast_3d")),
         "raison": _clean_str(raw.get("raison")),
         "data_status": _clean_str(raw.get("data_status")) or "DATA_UNAVAILABLE",
         "computed_at": computed_str,
         "rain_p65": _clean_float(raw.get("rain_p65")),
         "rain_p80": _clean_float(raw.get("rain_p80")),
         "rain_p90": _clean_float(raw.get("rain_p90")),
+        "rain_3d_p65": _clean_float(raw.get("rain_3d_p65")),
+        "rain_3d_p80": _clean_float(raw.get("rain_3d_p80")),
+        "rain_3d_p90": _clean_float(raw.get("rain_3d_p90")),
         "heat_p65": _clean_float(raw.get("heat_p65")),
         "heat_p80": _clean_float(raw.get("heat_p80")),
         "heat_p90": _clean_float(raw.get("heat_p90")),
+        "ann_heat_p80": _clean_float(raw.get("ann_heat_p80")),
+        "ann_heat_p90": _clean_float(raw.get("ann_heat_p90")),
+        "ann_heat_p95": _clean_float(raw.get("ann_heat_p95")),
     }
 
 
@@ -515,26 +622,43 @@ def compute_layer_availability(
     has_precip = any(r.get("precip_mm") is not None for r in records)
     has_rain_thr = any(
         r.get("precip_mm") is not None
-        and r.get("rain_p65") is not None
-        and r.get("rain_p80") is not None
-        and r.get("rain_p90") is not None
-        and r.get("rain_level") is not None
+        and (
+            (r.get("rain_status") == "DATA_AVAILABLE" and r.get("rain_danger_score") is not None)
+            or (
+                r.get("rain_p65") is not None
+                and r.get("rain_p80") is not None
+                and r.get("rain_p90") is not None
+                and r.get("rain_level") is not None
+            )
+        )
         for r in records
     )
     has_tmax = any(r.get("tmax_c") is not None for r in records)
     has_heat_thr = any(
         r.get("tmax_c") is not None
-        and r.get("heat_p65") is not None
-        and r.get("heat_p80") is not None
-        and r.get("heat_p90") is not None
-        and r.get("heat_level") is not None
+        and (
+            (r.get("heat_status") == "DATA_AVAILABLE" and r.get("heat_danger_score") is not None)
+            or (
+                r.get("heat_p65") is not None
+                and r.get("heat_p80") is not None
+                and r.get("heat_p90") is not None
+                and r.get("heat_level") is not None
+            )
+        )
         for r in records
     )
     has_delta_24h = len(dates) >= 2 and any(r.get("delta_tmax_24h") is not None for r in records)
     has_wind = any(r.get("wind_speed_10m_max") is not None for r in records)
     has_gusts = any(r.get("wind_gusts_10m_max") is not None for r in records)
     has_combined = any(
-        r.get("data_status") == "DATA_AVAILABLE" and r.get("score") is not None
+        (r.get("data_status") == "DATA_AVAILABLE" and r.get("score") is not None)
+        or r.get("score_global") is not None
+        or (
+            r.get("rain_status") == "DATA_AVAILABLE"
+            and r.get("heat_status") == "DATA_AVAILABLE"
+            and r.get("rain_danger_score") is not None
+            and r.get("heat_danger_score") is not None
+        )
         for r in records
     )
 
@@ -648,7 +772,13 @@ def get_commune_layer_style(
         return interpolate_palette(val, vmin, vmax, RAIN_CONTINUOUS_PALETTE), f"{val:.1f} mm", status
 
     if layer_id == "rain_threshold":
-        r_lvl = _clean_int(record.get("rain_level"))
+        r_st = _clean_str(record.get("rain_status"))
+        r_dng = _clean_int(record.get("rain_danger_score"))
+        if r_st is not None:
+            if r_st != "DATA_AVAILABLE" or r_dng is None:
+                return UNAVAILABLE_COLOR, "Seuil pluie non mesurable", r_st
+            return RAIN_DISCRETE_COLORS.get(r_dng, UNAVAILABLE_COLOR), f"Niveau {r_dng}/3", r_st
+        r_lvl = r_dng if r_dng is not None else _clean_int(record.get("rain_level"))
         p65, p80, p90 = record.get("rain_p65"), record.get("rain_p80"), record.get("rain_p90")
         if r_lvl is None or p65 is None or p80 is None or p90 is None:
             return UNAVAILABLE_COLOR, "Seuil pluie non mesurable", "DATA_INSUFFICIENT"
@@ -661,7 +791,13 @@ def get_commune_layer_style(
         return interpolate_palette(val, vmin, vmax, TEMP_WIND_PALETTE), f"{val:.1f} °C", status
 
     if layer_id == "temp_heat":
-        h_lvl = _clean_int(record.get("heat_level"))
+        h_st = _clean_str(record.get("heat_status"))
+        h_dng = _clean_int(record.get("heat_danger_score"))
+        if h_st is not None:
+            if h_st != "DATA_AVAILABLE" or h_dng is None:
+                return UNAVAILABLE_COLOR, "Seuil chaleur indisponible", h_st
+            return HEAT_DISCRETE_COLORS.get(h_dng, UNAVAILABLE_COLOR), f"Niveau {h_dng}/3", h_st
+        h_lvl = h_dng if h_dng is not None else _clean_int(record.get("heat_level"))
         p65, p80, p90 = record.get("heat_p65"), record.get("heat_p80"), record.get("heat_p90")
         if h_lvl is None or p65 is None or p80 is None or p90 is None:
             return UNAVAILABLE_COLOR, "Seuil chaleur indisponible", "DATA_INSUFFICIENT"
@@ -675,7 +811,9 @@ def get_commune_layer_style(
 
     if layer_id == "combined_risk":
         sc = _clean_int(record.get("score"))
-        if status != "DATA_AVAILABLE" or sc is None:
+        sc_g = _clean_float(record.get("score_global"))
+        echelle = _echelle_score(record)
+        if echelle is None or (status != "DATA_AVAILABLE" and sc_g is None and echelle != "0-100"):
             return UNAVAILABLE_COLOR, "Indisponible", status
         niveau = _clean_str(record.get("niveau")) or ""
         # Score affiché 0-100 via le point d'accès unique (D-021) ; repli historique sinon.
@@ -683,11 +821,19 @@ def get_commune_layer_style(
         libelle = _libelle_score(record)
         return (
             couleur_score or RISK_SCORE_COLORS.get(sc, UNAVAILABLE_COLOR),
-            libelle or f"{sc}/9 ({niveau})",
-            status,
+            libelle or (f"{sc}/9 ({niveau})" if sc is not None else "Indisponible"),
+            "DATA_AVAILABLE" if echelle == "0-100" else status,
         )
 
     if layer_id == "operational_alert":
+        echelle = _echelle_score(record)
+        if echelle == "0-100":
+            niv_eff = _niveau_score(record)
+            if not niv_eff:
+                return UNAVAILABLE_COLOR, "Indisponible", status
+            color = _couleur_score(record) or UNAVAILABLE_COLOR
+            alert_lbl = "Alerte active" if niv_eff in {"jaune", "orange", "rouge"} else "Sous seuil d'alerte"
+            return color, f"{alert_lbl} ({niv_eff})", "DATA_AVAILABLE"
         sc = _clean_int(record.get("score"))
         niveau = _clean_str(record.get("niveau"))
         if status != "DATA_AVAILABLE" or sc is None or niveau is None:
@@ -741,9 +887,13 @@ def join_weather_to_geojson(
         tt_info = travel_by_code.get(code, {})
         rec = date_records.get(code)
 
+        rec_enriched = dict(rec) if rec else None
+        if rec_enriched is not None and rec_enriched.get("temps_min") is None and tt_info.get("temps_min") is not None:
+            rec_enriched["temps_min"] = tt_info.get("temps_min")
+
         if active_commune_layer:
             fill_color, display_val, rel_status = get_commune_layer_style(
-                rec, active_commune_layer, vmin, vmax
+                rec_enriched, active_commune_layer, vmin, vmax
             )
         else:
             fill_color, display_val, rel_status = UNAVAILABLE_COLOR, "Aucune couche active", (
@@ -777,15 +927,31 @@ def join_weather_to_geojson(
                 "rain_p65": rec.get("rain_p65") if rec else None,
                 "rain_p80": rec.get("rain_p80") if rec else None,
                 "rain_p90": rec.get("rain_p90") if rec else None,
+                "rain_3d_p65": rec.get("rain_3d_p65") if rec else None,
+                "rain_3d_p80": rec.get("rain_3d_p80") if rec else None,
+                "rain_3d_p90": rec.get("rain_3d_p90") if rec else None,
                 "heat_p65": rec.get("heat_p65") if rec else None,
                 "heat_p80": rec.get("heat_p80") if rec else None,
                 "heat_p90": rec.get("heat_p90") if rec else None,
+                "ann_heat_p80": rec.get("ann_heat_p80") if rec else None,
+                "ann_heat_p90": rec.get("ann_heat_p90") if rec else None,
+                "ann_heat_p95": rec.get("ann_heat_p95") if rec else None,
                 "rain_level": rec.get("rain_level") if rec else None,
                 "heat_level": rec.get("heat_level") if rec else None,
                 "danger": rec.get("danger") if rec else None,
                 "dominant": rec.get("dominant") if rec else None,
                 "score": rec.get("score") if rec else None,
                 "niveau": rec.get("niveau") if rec else None,
+                "score_global": rec.get("score_global") if rec else None,
+                "niveau_global": rec.get("niveau_global") if rec else None,
+                "rain_danger_score": rec.get("rain_danger_score") if rec else None,
+                "heat_danger_score": rec.get("heat_danger_score") if rec else None,
+                "rain_status": rec.get("rain_status") if rec else None,
+                "heat_status": rec.get("heat_status") if rec else None,
+                "rain_quality": rec.get("rain_quality") if rec else None,
+                "rain_pattern": rec.get("rain_pattern") if rec else None,
+                "precip_24h": rec.get("precip_24h") if rec else None,
+                "precip_forecast_3d": rec.get("precip_forecast_3d") if rec else None,
                 "raison": rec.get("raison") if rec else None,
                 "data_status": rec.get("data_status") if rec else "DATA_UNAVAILABLE",
                 "_fill_color": fill_color,
@@ -808,12 +974,14 @@ def join_weather_to_geojson(
         legend_palette = list(TEMP_WIND_PALETTE)
     else:
         legend_palette = list(RAIN_RISK_PALETTE)
+    score_scale = "0-100" if any(_echelle_score(r) == "0-100" for r in date_records.values()) else "0-9"
     legend_info = {
         "layer_id": active_commune_layer,
         "title": spec.label if spec else "Couverture des 146 communes (données en attente)",
         "unit": spec.unit if spec else "",
         "palette": legend_palette,
         "mode": spec.mode if spec else "none",
+        "score_scale": score_scale,
         "vmin": vmin,
         "vmax": vmax,
         "counts": counts,

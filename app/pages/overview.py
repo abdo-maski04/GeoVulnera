@@ -11,8 +11,8 @@ import streamlit as st
 from components.chart_card import chart_card
 from components.filter_panel import multiselect_filter
 from components.header import page_header
-from components.icons import icon_tile
 from components.kpi_card import kpi_row
+from components.perf import run_fragment
 from components.sidebar import DASHBOARDS, NAVIGATION_ICONS
 from components.source_info import source_info
 from components.states import empty_state
@@ -167,6 +167,32 @@ def _navigate_to_ranking() -> None:
     )
 
 
+@st.cache_data(show_spinner=False)
+def _simplify_overview_geojson(geojson: dict, cache_key: tuple) -> dict:
+    del cache_key
+    try:
+        from shapely import coverage_simplify
+        from shapely.geometry import mapping, shape
+
+        geoms = [shape(f["geometry"]) for f in geojson.get("features", [])]
+        if not geoms:
+            return geojson
+        simplified_geoms = coverage_simplify(geoms, 0.0015, simplify_boundary=True)
+        return {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": dict(feat["properties"]),
+                    "geometry": mapping(geom),
+                }
+                for feat, geom in zip(geojson.get("features", []), simplified_geoms)
+            ],
+        }
+    except Exception:
+        return geojson
+
+
 def _build_map(
     communes: list[dict],
     geojson: dict,
@@ -181,23 +207,12 @@ def _build_map(
         tiles=None,
     )
     folium.TileLayer(
-        tiles=(
-            "https://server.arcgisonline.com/ArcGIS/rest/services/"
-            "Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
-        ),
-        name="Clair Professionnel",
-        attr="Tiles &copy; Esri",
-        max_zoom=16,
-        control=True,
-        show=True,
-    ).add_to(folium_map)
-    folium.TileLayer(
         tiles="https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         name="OpenStreetMap",
         attr="&copy; OpenStreetMap contributors",
         max_zoom=19,
         control=True,
-        show=False,
+        show=True,
     ).add_to(folium_map)
     folium.TileLayer(
         tiles=(
@@ -206,6 +221,15 @@ def _build_map(
         ),
         name="Satellite",
         attr="Tiles &copy; Esri",
+        max_zoom=19,
+        control=True,
+        show=False,
+    ).add_to(folium_map)
+    folium.TileLayer(
+        tiles="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        name="Topographique",
+        attr="Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap",
+        subdomains="abc",
         max_zoom=19,
         control=True,
         show=False,
@@ -319,8 +343,8 @@ def render_overview(
     page_header("Overview Dashboard", "", compact=True)
 
     with st.container(key="tta-overview-toolbar"):
-        search_col, territory_col, year_col, filters_col, export_col, notice_col, user_col = st.columns(
-            [1.65, 1.15, 0.88, 0.72, 0.82, 0.22, 0.85],
+        search_col, territory_col, year_col, filters_col, export_col = st.columns(
+            [1.95, 1.30, 0.92, 0.85, 0.98],
             gap="small",
             vertical_alignment="center",
         )
@@ -363,14 +387,6 @@ def render_overview(
                 use_container_width=True,
             )
         export_slot = export_col.empty()
-        notice_col.markdown(
-            f"<div class='tta-overview-notification' title='Alertes'>{icon_tile('bell', tone='blue', size=17, tile_size=34, radius=10)}</div>",
-            unsafe_allow_html=True,
-        )
-        user_col.markdown(
-            "<div class='tta-overview-user'>● &nbsp; Administrateur</div>",
-            unsafe_allow_html=True,
-        )
 
     selected_provinces = [] if territory == REGION_OPTION else [territory]
     filtered = filter_overview_communes(
@@ -636,7 +652,6 @@ def render_overview(
             ),
         )
 
-    map_button_clicked = False
     provincial_rows = build_provincial_summary(
         filtered,
         shown_facilities,
@@ -673,33 +688,46 @@ def render_overview(
             "Établissements par province",
             associated_facilities_by_province(filtered, shown_facilities),
         )
-    with row_four[2], st.container(border=True):
-        title_col, button_col = st.columns([1.7, 1], vertical_alignment="center")
-        title_col.markdown(
-            "<div class='tta-card-title'>Carte régionale des communes</div>",
-            unsafe_allow_html=True,
-        )
-        map_button_clicked = button_col.button(
-            "Agrandir",
-            icon=":material/open_in_full:",
-            key="overview_expand_map",
-            use_container_width=True,
-            help="Ouvrir la carte dans une fenêtre de grande taille",
-        )
-        import streamlit.components.v1 as components
+    def _render_overview_map_card() -> None:
+        with st.container(border=True):
+            title_col, button_col = st.columns([1.7, 1], vertical_alignment="center")
+            title_col.markdown(
+                "<div class='tta-card-title'>Carte régionale des communes</div>",
+                unsafe_allow_html=True,
+            )
+            map_button_clicked = button_col.button(
+                "Agrandir",
+                icon=":material/open_in_full:",
+                key="overview_expand_map",
+                use_container_width=True,
+                help="Ouvrir la carte dans une fenêtre de grande taille",
+            )
+            import streamlit.components.v1 as components
 
-        map_html = _cached_overview_map_html(
-            filtered,
-            filtered_geojson,
-            shown_facilities,
-            not territorial_filter_active,
-            (
+            cache_sig = (
                 tuple(sorted(filtered_codes)),
                 len(shown_facilities),
                 not territorial_filter_active,
-            ),
-        )
-        components.html(map_html, height=295, scrolling=False)
+            )
+            simplified_gj = _simplify_overview_geojson(filtered_geojson, cache_sig)
+            map_html = _cached_overview_map_html(
+                filtered,
+                simplified_gj,
+                shown_facilities,
+                not territorial_filter_active,
+                cache_sig,
+            )
+            components.html(map_html, height=295, scrolling=False)
+            if map_button_clicked:
+                _show_expanded_map(
+                    filtered,
+                    simplified_gj,
+                    shown_facilities,
+                    show_unassigned=not territorial_filter_active,
+                )
+
+    with row_four[2]:
+        run_fragment(_render_overview_map_card)
 
     bottom_left_col, bottom_right_col = st.columns([1.8, 1.2], gap="small")
     with bottom_left_col:
@@ -717,12 +745,4 @@ def render_overview(
             ", ".join(map(str, year_options)) if year_options else "Période non disponible",
             "Les établissements OSM ne constituent pas un inventaire officiel exhaustif. "
             "Les établissements hors polygones restent non affectés.",
-        )
-
-    if map_button_clicked:
-        _show_expanded_map(
-            filtered,
-            filtered_geojson,
-            shown_facilities,
-            show_unassigned=not territorial_filter_active,
         )

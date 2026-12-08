@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import UTC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -168,7 +169,6 @@ class GlobalRiskMapTests(unittest.TestCase):
         self.assertEqual(kpis["exposed_population"], int(df["population_exposee"].dropna().sum()))
         self.assertGreater(kpis["exposed_population"], 0)
         self.assertIsNotNone(kpis["rouge_score_count"])
-
     def test_connected_risk_daily_kpis_alerts_analytics_and_colors(self):
         ds = grd.build_global_risk_dataset(pg_payload=_sample_pg_connected())
         df = grd.build_global_risk_table(ds, "2026-12-01")
@@ -487,6 +487,255 @@ class GlobalRiskMapTests(unittest.TestCase):
                     profile_path=missing_profile,
                     _cache_token=("missing-profile-ci", tmp),
                 )
+
+    def test_priorite_rain_et_heat_danger_score_et_base_non_migree(self):
+        """Vérifie la priorité des métriques météo séparées et la tolérance aux schémas non migrés."""
+        from datetime import date, datetime
+        from unittest.mock import MagicMock
+
+        # 1. Priorité de rain_danger_score (3j=3) et heat_danger_score (plancher annuel=0)
+        #    sur rain_level (0) et heat_level (3 faux positif d'hiver)
+        payload = {
+            "pg_status": "CONNECTED",
+            "error_detail": None,
+            "table_counts": {"risk_daily": 2, "forecast_daily": 2, "thresholds": 1752, "weather_daily": 533338},
+            "archive_period": "2016-01-01 → 2025-12-31",
+            "forecast_issued_on": "2026-12-03",
+            "last_updated": "2026-12-03T06:00:00+00:00",
+            "risk_rows": [
+                {
+                    "commune_code": "MA-01-511-0100",
+                    "forecast_issued_on": "2026-12-03",
+                    "target_date": "2026-12-03",
+                    "precip_mm": 4.0,
+                    "tmax_c": 21.0,
+                    "rain_level": 0,
+                    "heat_level": 3,
+                    "rain_danger_score": 3,
+                    "heat_danger_score": 0,
+                    "rain_status": "DATA_AVAILABLE",
+                    "heat_status": "DATA_AVAILABLE",
+                    "danger": 3,
+                    "dominant": "heat",
+                    "classe_trajet": 1,
+                    "score": 3,
+                    "niveau": "orange",
+                    "raison": "chaleur",
+                    "data_status": "DATA_AVAILABLE",
+                },
+                # Cas estival : 24h manquante (data_status=DATA_INSUFFICIENT) mais 3j + chaleur dispos
+                {
+                    "commune_code": "MA-01-151-0323",
+                    "forecast_issued_on": "2026-12-03",
+                    "target_date": "2026-12-03",
+                    "precip_mm": 0.0,
+                    "tmax_c": 38.0,
+                    "rain_level": None,
+                    "heat_level": 3,
+                    "rain_danger_score": 0,
+                    "heat_danger_score": 3,
+                    "rain_status": "DATA_AVAILABLE",
+                    "heat_status": "DATA_AVAILABLE",
+                    "danger": None,
+                    "dominant": None,
+                    "classe_trajet": 3,
+                    "score": None,
+                    "niveau": None,
+                    "raison": None,
+                    "data_status": "DATA_INSUFFICIENT",
+                },
+            ],
+        }
+        ds = grd.build_global_risk_dataset(pg_payload=payload)
+        df = grd.build_global_risk_table(ds, "2026-12-03")
+        tanger = df[df["commune_code"] == "MA-01-511-0100"].iloc[0]
+        # Tanger (R=1, H=0 => M=1, T=5.8 -> 61.6)
+        self.assertEqual(tanger["score_source"], "CALCULE")
+        self.assertAlmostEqual(float(tanger["score_global"]), 61.61, delta=0.15)
+        tamo = df[df["commune_code"] == "MA-01-151-0323"].iloc[0]
+        self.assertEqual(tamo["score_source"], "CALCULE")
+        self.assertEqual(float(tamo["score_global"]), 100.0)
+        self.assertEqual(tamo["niveau_global"], "rouge")
+
+        # 2. Aucun mélange d'échelle si V3 désactivé / incalculable (score_global reste NaN)
+        payload_legacy_only = {
+            **payload,
+            "risk_rows": [{
+                "commune_code": "MA-01-511-0100",
+                "forecast_issued_on": "2026-12-03",
+                "target_date": "2026-12-03",
+                "rain_level": 2,
+                "heat_level": 0,
+                "danger": 2,
+                "classe_trajet": 1,
+                "score": 2,
+                "niveau": "jaune",
+                "raison": "pluie",
+                "data_status": "DATA_AVAILABLE",
+            }],
+        }
+        ds_leg = grd.build_global_risk_dataset(pg_payload=payload_legacy_only, travel_lookup={})
+        df_leg = grd.build_global_risk_table(ds_leg, "2026-12-03")
+        row_leg = df_leg[df_leg["commune_code"] == "MA-01-511-0100"].iloc[0]
+        self.assertTrue(pd.isna(row_leg["score_global"]))
+        self.assertEqual(row_leg["score_source"], "HISTORIQUE")
+        self.assertEqual(row_leg["score"], 2)
+
+        # 3. Requête PostgreSQL sur base NON MIGRÉE (sans score_global ni rain_danger_score) :
+        #    ne doit jamais provoquer UndefinedColumn
+        fake_cursor = MagicMock()
+        fake_conn = MagicMock()
+        fake_conn.__enter__.return_value = fake_conn
+        fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+        fake_cursor.fetchone.side_effect = [
+            (1, 1, 1752, 533338, date(2016, 1, 1), date(2025, 12, 31)),
+            (date(2026, 12, 3), datetime(2026, 12, 3, 6, 0, tzinfo=UTC)),
+        ]
+        legacy_db_cols = [
+            ("commune_code",), ("forecast_issued_on",), ("target_date",),
+            ("precip_mm",), ("tmax_c",), ("rain_level",), ("heat_level",),
+            ("danger",), ("dominant",), ("classe_trajet",), ("score",),
+            ("niveau",), ("raison",), ("data_status",), ("computed_at",),
+        ]
+        legacy_thr_cols = [
+            ("commune_code",), ("month",), ("rain_p65",), ("rain_p80",),
+            ("rain_p90",), ("heat_p65",), ("heat_p80",), ("heat_p90",), ("computed_at",),
+        ]
+        fake_cursor.fetchall.side_effect = [legacy_db_cols, legacy_thr_cols, []]
+        with patch("src.tta_risk.db.database.get_connection", return_value=fake_conn):
+            pg_out = grd.query_postgres_global_risk()
+        self.assertFalse(pg_out["has_v3_columns"])
+        self.assertFalse(pg_out["has_weather_metrics_columns"])
+        executed_sqls = "\n".join(str(c[0][0]) for c in fake_cursor.execute.call_args_list)
+        self.assertIn("NULL::numeric(5,2) AS score_global", executed_sqls)
+        self.assertIn("NULL::smallint AS rain_danger_score", executed_sqls)
+
+    def test_winter_heat_no_false_alerts_and_priority_list_reuses_score_provider(self):
+        # 1. Cohérence backend/dashboard : en hiver doux (tmax 21 °C >= heat_p80=20 °C mais
+        #    heat_danger_score=0 via ann_heat_p90=32.2 °C), aucune fausse alerte chaleur !
+        payload = {
+            "pg_status": "CONNECTED",
+            "forecast_issued_on": "2026-12-08",
+            "last_updated": "2026-12-08T06:00:00+00:00",
+            "table_counts": {"risk_daily": 438, "forecast_daily": 438, "thresholds": 1752, "weather_daily": 533338},
+            "archive_period": "2016-01-01 → 2025-12-31",
+            "has_v3_columns": True,
+            "has_weather_metrics_columns": True,
+            "risk_rows": [
+                {
+                    "commune_code": "MA-01-331-0103",
+                    "forecast_issued_on": "2026-12-08",
+                    "target_date": "2026-12-08",
+                    "precip_mm": 0.0,
+                    "tmax_c": 21.0,
+                    "rain_level": 0,
+                    "heat_level": 3,
+                    "danger": 3,
+                    "dominant": "heat",
+                    "classe_trajet": 1,
+                    "score": 3,
+                    "niveau": "orange",
+                    "rain_danger_score": 0,
+                    "heat_danger_score": 0,
+                    "rain_status": "DATA_AVAILABLE",
+                    "heat_status": "DATA_AVAILABLE",
+                    "score_global": 0.0,
+                    "niveau_global": "vert",
+                    "raison": "chaleur",
+                    "data_status": "DATA_AVAILABLE",
+                    "heat_p65": 19.0,
+                    "heat_p80": 20.0,
+                    "heat_p90": 20.8,
+                    "ann_heat_p80": 29.0,
+                    "ann_heat_p90": 32.2,
+                    "ann_heat_p95": 35.0,
+                },
+                {
+                    "commune_code": "MA-01-151-0323",
+                    "forecast_issued_on": "2026-12-08",
+                    "target_date": "2026-12-08",
+                    "precip_mm": 18.0,
+                    "tmax_c": 20.0,
+                    "rain_level": 2,
+                    "heat_level": 0,
+                    "danger": 2,
+                    "dominant": "rain",
+                    "classe_trajet": 3,
+                    "score": 6,
+                    "niveau": "rouge",
+                    "rain_danger_score": 2,
+                    "heat_danger_score": 0,
+                    "rain_status": "DATA_AVAILABLE",
+                    "heat_status": "DATA_AVAILABLE",
+                    "score_global": 66.67,
+                    "niveau_global": "orange",
+                    "raison": "pluie",
+                    "data_status": "DATA_AVAILABLE",
+                },
+            ],
+        }
+        ds = grd.build_global_risk_dataset(pg_payload=payload)
+        tbl = grd.build_global_risk_table(ds, "2026-12-08")
+        alerts = grd.build_justified_alerts(tbl, "CONNECTED")
+        self.assertFalse((alerts["catégorie"] == "Chaleur").any())
+        self.assertFalse(((alerts["commune_code"] == "MA-01-331-0103") & (alerts["catégorie"].str.contains("Risque"))).any())
+
+        # 2. Liste des priorités : déduplique, réutilise score_provider, trie sans imputer NULL par 0
+        dup_tbl = pd.concat([tbl, tbl.iloc[[0]]], ignore_index=True)
+        prio = grd.build_priority_communes_table(dup_tbl)
+        self.assertEqual(len(prio), 146)
+        self.assertEqual(prio["commune_code"].nunique(), 146)
+        self.assertEqual(prio.iloc[0]["commune_code"], "MA-01-151-0323")
+        self.assertEqual(prio.iloc[0]["Rang"], 1)
+        self.assertEqual(prio.iloc[0]["Score de danger pluie"], 2)
+        self.assertEqual(prio.iloc[0]["Score de danger chaleur"], 0)
+        # Larache doit avoir Score de danger chaleur = 0 (pas 3 hérité)
+        larache = prio[prio["commune_code"] == "MA-01-331-0103"].iloc[0]
+        self.assertEqual(larache["Score de danger chaleur"], 0)
+        self.assertEqual(larache["Niveau de risque"], "vert")
+        # Communes sans prévisions : restent après les communes scorées avec NULL conservés
+        unavail = prio[prio["commune_code"] == "MA-01-511-0100"].iloc[0]
+        self.assertEqual(unavail["Score global"], "—")
+        self.assertTrue(pd.isna(unavail["score_val"]))
+        self.assertTrue(pd.isna(unavail["Population exposée"]))
+
+        # 3. Export CSV respecte les filtres et laisse NULL vide (pas 0)
+        chef_prio = prio[prio["Province"] == "Chefchaouen"]
+        csv_text = grd.priority_table_to_csv_bytes(chef_prio).decode("utf-8-sig")
+        self.assertIn("MA-01-151-0323", csv_text)
+        self.assertIn(",,", csv_text)
+
+        # 4. Rendu HTML de la liste de priorités sous la carte avec toutes les colonnes demandées
+        from pages.risk_map import _render_priority_list_section
+
+        with (
+            patch("pages.risk_map.st.markdown") as mock_md,
+            patch("pages.risk_map.st.download_button") as mock_dl,
+            patch("pages.risk_map.st.text_input", return_value=""),
+            patch("pages.risk_map.st.selectbox", return_value="Tous les niveaux"),
+        ):
+            _render_priority_list_section(
+                tbl[tbl["province"] == "Chefchaouen"],
+                selected_date="2026-12-08",
+                selected_province="Chefchaouen",
+                selected_code="MA-01-151-0323",
+            )
+            self.assertEqual(mock_dl.call_count, 1)
+            rendered_html = "\n".join(str(c.args[0]) for c in mock_md.call_args_list if c.args)
+            for expected_col in (
+                "Liste des communes prioritaires",
+                "Rang",
+                "Commune",
+                "Province",
+                "Score global",
+                "Niveau de risque",
+                "Score de danger pluie",
+                "Score de danger chaleur",
+                "Temps d'accès aux soins (minutes)",
+                "Population",
+                "Population exposée",
+            ):
+                self.assertIn(expected_col, rendered_html)
 
 
 if __name__ == "__main__":

@@ -234,7 +234,7 @@ def generate_leaflet_sig_html(
                         </label>
                         <label class="basemap-opt">
                             <input type="radio" name="basemap" value="carto_light" onchange="changeBasemap('carto_light')" />
-                            <span>4. Carto Positron (Clair)</span>
+                            <span>4. CARTO Voyager</span>
                         </label>
                         <label class="basemap-opt">
                             <input type="radio" name="basemap" value="carto_dark" onchange="changeBasemap('carto_dark')" />
@@ -723,7 +723,7 @@ def generate_leaflet_sig_html(
                 maxZoom: 20
             }})
         }};
-        let currentBasemap = (embeddedMode ? basemaps.carto_light : basemaps.osm).addTo(map);
+        let currentBasemap = basemaps.osm.addTo(map);
 
         function changeBasemap(key) {{
             if (currentBasemap) {{

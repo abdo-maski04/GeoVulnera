@@ -21,6 +21,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from branca.element import MacroElement
 from components.icons import lucide_svg, title_with_icon
+from components.perf import rerun_app, rerun_fragment, run_fragment
 from components.states import empty_state
 from components.table_card import table_card
 from jinja2 import Template
@@ -172,12 +173,18 @@ def build_dark_legend_html(legend_info: dict[str, Any]) -> str:
 
     grad = ", ".join(palette)
     if mode == "discrete" and layer_id in {"combined_risk", "operational_alert"}:
-        ticks_html = (
-            "<span>0 (Vert)</span><span>1–2 (Jaune)</span>"
-            "<span>3–4 (Orange)</span><span>6–9 (Rouge)</span>"
-        )
+        if legend_info.get("score_scale") == "0-100":
+            ticks_html = (
+                "<span>&lt;25 (Vert)</span><span>25–50 (Jaune)</span>"
+                "<span>50–85 (Orange)</span><span>≥85 (Rouge)</span>"
+            )
+        else:
+            ticks_html = (
+                "<span>0 (Vert)</span><span>1–2 (Jaune)</span>"
+                "<span>3–4 (Orange)</span><span>6–9 (Rouge)</span>"
+            )
     elif mode == "discrete" and layer_id == "temp_heat":
-        ticks_html = "<span>0 (Doux)</span><span>1 (Chaud)</span><span>2 (Très chaud)</span><span>3 (Canicule)</span>"
+        ticks_html = "<span>0 (&lt;P65)</span><span>1 (≥P65)</span><span>2 (≥P80)</span><span>3 (≥P90)</span>"
     elif mode == "discrete":
         ticks_html = "<span>0 (&lt;P65)</span><span>1 (≥P65)</span><span>2 (≥P80)</span><span>3 (≥P90)</span>"
     elif mode == "continuous" and layer_id is not None:
@@ -245,8 +252,17 @@ def _commune_popup_html(props: dict[str, Any]) -> str:
         else "Indisponible"
     )
 
-    danger = props.get("danger")
-    danger_txt = f"{danger}/3" if danger is not None else "Indisponible"
+    r_st = props.get("rain_status")
+    h_st = props.get("heat_status")
+    r_dng = props.get("rain_danger_score") if r_st == "DATA_AVAILABLE" else (None if r_st is not None else props.get("rain_level"))
+    h_dng = props.get("heat_danger_score") if h_st == "DATA_AVAILABLE" else (None if h_st is not None else props.get("heat_level"))
+    if r_dng is not None or h_dng is not None:
+        r_part = f"{r_dng}/3" if r_dng is not None else "Indisp."
+        h_part = f"{h_dng}/3" if h_dng is not None else "Indisp."
+        danger_txt = f"Pluie {r_part} · Chaleur {h_part}"
+    else:
+        danger = props.get("danger")
+        danger_txt = f"{danger}/3" if danger is not None else "Indisponible"
     from score_provider import libelle_score
 
     score_txt = libelle_score(props) if props else "Indisponible"
@@ -288,7 +304,7 @@ def _add_weather_map_hud(
     """Ajoute les contrôles blancs (bas-gauche) et la légende unique intégrée (bas-droite)."""
     legend_html = build_dark_legend_html(legend_info)
     map_var = folium_map.get_name()
-    light_var = base_layers["light"].get_name() if "light" in base_layers else ""
+    std_var = base_layers["standard"].get_name() if "standard" in base_layers else ""
     sat_var = base_layers["satellite"].get_name() if "satellite" in base_layers else ""
     dark_var = base_layers["dark"].get_name() if "dark" in base_layers else ""
     terrain_var = base_layers["terrain"].get_name() if "terrain" in base_layers else ""
@@ -348,12 +364,12 @@ def _add_weather_map_hud(
                 </div>
                 {{% endmacro %}}
                 {{% macro script(this, kwargs) %}}
-                var _ttaWxBaseKeys = ['light', 'satellite', 'dark', 'terrain'];
+                var _ttaWxBaseKeys = ['standard', 'satellite', 'dark', 'terrain'];
                 var _ttaWxBaseIdx = 0;
                 function ttaWxCycleBasemap() {{
                     var m = {map_var};
                     var refs = {{
-                        'light': {light_var or 'null'},
+                        'standard': {std_var or 'null'},
                         'satellite': {sat_var or 'null'},
                         'dark': {dark_var or 'null'},
                         'terrain': {terrain_var or 'null'}
@@ -375,6 +391,27 @@ def _add_weather_map_hud(
     folium_map.add_child(WeatherHudElement())
 
 
+@st.cache_data(show_spinner=False)
+def _cached_simplified_geometries_by_code(
+    geojson: dict[str, Any],
+    feature_count: int,
+) -> dict[str, Any]:
+    del feature_count
+    try:
+        from shapely import coverage_simplify
+        from shapely.geometry import mapping, shape
+
+        feats = geojson.get("features") or []
+        geoms = [shape(f["geometry"]) for f in feats if f.get("geometry")]
+        codes = [str((f.get("properties") or {}).get("commune_code") or "") for f in feats if f.get("geometry")]
+        if not geoms:
+            return {}
+        simplified = coverage_simplify(geoms, 0.0015, simplify_boundary=True)
+        return {code: mapping(geom) for code, geom in zip(codes, simplified)}
+    except Exception:
+        return {}
+
+
 def build_weather_folium_map(
     enriched_geojson: dict[str, Any],
     legend_info: dict[str, Any],
@@ -382,7 +419,7 @@ def build_weather_folium_map(
     aux_layers: dict[str, Any] | None = None,
     show_flood_overlay: bool = False,
     target_commune_code: str | None = None,
-    basemap_key: str = "light",
+    basemap_key: str = "standard",
 ) -> folium.Map:
     """Construit la carte Folium Météo & Vulnérabilité pour les 146 communes."""
     folium_map = folium.Map(
@@ -394,7 +431,7 @@ def build_weather_folium_map(
     )
 
     base_layers: dict[str, Any] = {}
-    for key in ("light", "satellite", "dark", "terrain"):
+    for key in ("standard", "satellite", "dark", "terrain"):
         cfg = BASE_MAP_CONFIGS[key]
         layer = folium.TileLayer(
             tiles=str(cfg["tiles"]),
@@ -408,9 +445,25 @@ def build_weather_folium_map(
         layer.add_to(folium_map)
         base_layers[key] = layer
 
-    for feature in enriched_geojson.get("features", []):
-        props = feature["properties"]
+    raw_features = enriched_geojson.get("features", [])
+    geom_by_code = (
+        _cached_simplified_geometries_by_code(enriched_geojson, len(raw_features))
+        if len(raw_features) >= 50
+        else {}
+    )
+    display_features = []
+    for feature in raw_features:
+        props = dict(feature.get("properties") or {})
         props["_popup_html"] = _commune_popup_html(props)
+        code = str(props.get("commune_code") or "")
+        display_features.append(
+            {
+                "type": "Feature",
+                "properties": props,
+                "geometry": geom_by_code.get(code) or feature.get("geometry"),
+            }
+        )
+    display_geojson = {"type": "FeatureCollection", "features": display_features}
 
     border_color = "#FFFFFF" if basemap_key in {"satellite", "dark"} else "#334155"
 
@@ -435,7 +488,7 @@ def build_weather_folium_map(
         }
 
     folium.GeoJson(
-        enriched_geojson,
+        display_geojson,
         name="Communes TTA (146)",
         smooth_factor=0,
         style_function=style_fn,
@@ -514,7 +567,9 @@ def _init_weather_session_state(dataset: dict[str, Any]) -> None:
     st.session_state.setdefault("wm_layer_search", "")
     st.session_state.setdefault("wm_open_accordion", None)  # Replié par défaut, 1 seule section ouverte
     st.session_state.setdefault("wm_target_commune", "Toutes les communes")
-    st.session_state.setdefault("wm_basemap", "light")
+    st.session_state.setdefault("wm_basemap", "standard")
+    if st.session_state.get("wm_basemap") == "light":
+        st.session_state["wm_basemap"] = "standard"
     st.session_state.setdefault("wm_playing", False)
 
     dates = dataset.get("dates", [])
@@ -737,7 +792,7 @@ def _render_single_open_accordion(
             type="secondary",
         ):
             st.session_state["wm_open_accordion"] = None if open_cat == cat_name else cat_name
-            st.rerun()
+            rerun_fragment()
 
         if is_open:
             with st.container():
@@ -948,7 +1003,7 @@ def render_weather_vulnerability_map(
         ["Vue cartographique", "Vue analytique", "Alertes"]
     )
 
-    with tab_map:
+    def _render_weather_map_tab() -> None:
         col_drawer, col_map_center, col_right_panels = st.columns(
             [0.85, 2.0, 1.15],
             gap="medium",
@@ -1007,7 +1062,7 @@ def render_weather_vulnerability_map(
                     with c_prev:
                         if st.button("Préc.", key="wm_tl_prev", disabled=(cur_idx == 0), use_container_width=True):
                             st.session_state["wm_pending_date"] = dates[max(0, cur_idx - 1)]
-                            st.rerun()
+                            rerun_app()
                     with c_next:
                         if st.button(
                             "Suiv.",
@@ -1016,7 +1071,7 @@ def render_weather_vulnerability_map(
                             use_container_width=True,
                         ):
                             st.session_state["wm_pending_date"] = dates[min(len(dates) - 1, cur_idx + 1)]
-                            st.rerun()
+                            rerun_app()
                     with c_slider:
                         picked_date = st.select_slider(
                             "Date prévue",
@@ -1027,7 +1082,7 @@ def render_weather_vulnerability_map(
                         )
                         if picked_date != selected_date:
                             st.session_state["wm_selected_date"] = picked_date
-                            st.rerun()
+                            rerun_app()
                     with c_badge:
                         st.markdown(
                             f"<div style='text-align:right;'><span class='wellnest-date-pill'>"
@@ -1143,6 +1198,9 @@ def render_weather_vulnerability_map(
                     st.markdown(tier_html, unsafe_allow_html=True)
                 else:
                     st.caption("Résumé indisponible.")
+
+    with tab_map:
+        run_fragment(_render_weather_map_tab)
 
     with tab_analytical:
         _render_compact_date_bar(dataset, selected_date)
@@ -1385,10 +1443,14 @@ def _render_analytical_mode(
             "rain_p65",
             "rain_p80",
             "rain_p90",
+            "rain_danger_score",
             "tmax_c",
-            "danger",
+            "heat_danger_score",
             "temps_min",
             "classe_trajet",
+            "score_global",
+            "niveau_global",
+            "population_exposee",
             "score",
             "niveau",
             "raison",
@@ -1569,15 +1631,28 @@ def _render_temporal_summary_chart(dataset: dict[str, Any], active_view: str) ->
         title, y_title, color = "Évolution Tmax moyenne prévue (°C)", "°C", palette[2]
     elif active_view == "combined":
         palette = RAIN_RISK_PALETTE
+        has_v3_chart = any(
+            r.get("score_global") is not None
+            for d in dates
+            for r in by_date[d].values()
+        )
         y_vals = []
         for d in dates:
-            alerts = [
-                1
-                for r in by_date[d].values()
-                if r.get("data_status") == "DATA_AVAILABLE" and (r.get("score") or 0) >= 3
-            ]
+            if has_v3_chart:
+                alerts = [
+                    1
+                    for r in by_date[d].values()
+                    if r.get("score_global") is not None and float(r["score_global"]) >= 25.0
+                ]
+            else:
+                alerts = [
+                    1
+                    for r in by_date[d].values()
+                    if r.get("data_status") == "DATA_AVAILABLE" and (r.get("score") or 0) >= 3
+                ]
             y_vals.append(len(alerts))
-        title, y_title, color = "Communes en alerte (score ≥ 3)", "Communes", palette[2]
+        title = "Communes en alerte (score global ≥ 25)" if has_v3_chart else "Communes en alerte (score ≥ 3)"
+        y_title, color = "Communes", palette[2]
     else:
         palette = RAIN_RISK_PALETTE
         y_vals = []

@@ -134,11 +134,13 @@ def construire(jour: str) -> pd.DataFrame:
         personnes_exposees(population, couleur)
         for population, couleur in zip(resultat["population_2024"], resultat["niveau"])
     ]
-    # --- Score global 0-100 (D-021) : colonnes AJOUTÉES, calculs historiques inchangés.
+    # --- Score global 0-100 (D-021) : colonnes AJOUTÉES, priorisant les indicateurs séparés.
+    rain_col = resultat["rain_danger_score"] if "rain_danger_score" in resultat.columns else resultat["rain_level"]
+    heat_col = resultat["heat_danger_score"] if "heat_danger_score" in resultat.columns else resultat["heat_level"]
     scores = [
         compute_score_global(pluie, chaleur, temps)[0]
         for pluie, chaleur, temps in zip(
-            resultat["rain_level"], resultat["heat_level"], resultat["temps_min"]
+            rain_col, heat_col, resultat["temps_min"]
         )
     ]
     resultat["score_global"] = scores
