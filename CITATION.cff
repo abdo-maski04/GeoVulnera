@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "Citer ce depot si vous reutilisez le modele de score ou les donnees preparees."
+title: "GeoVulnera TTA - Score de risque territorial et acces aux soins (Tanger-Tetouan-Al Hoceima)"
+version: 1.0.0
+date-released: "2026-12-07"
+license: MIT
+repository-code: "https://github.com/abdo-maski04/tta-health-access-risk"
+keywords:
+  - datathon
+  - sante
+  - accessibilite
+  - risque-meteorologique
+  - geospatial
+  - maroc
+authors:
+  - family-names: "Fiach"
+    given-names: "Hakima"
+  - family-names: "Maski"
+    given-names: "Abderrahmane"
+  - family-names: "Ait Sioui"
+    given-names: "Salma"

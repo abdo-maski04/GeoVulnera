@@ -1,0 +1,22 @@
+# Normalisation des fins de ligne
+* text=auto eol=lf
+
+# Donnees texte
+*.csv     text eol=lf
+*.geojson text eol=lf
+*.sql     text eol=lf
+*.py      text eol=lf
+
+# Binaires (pas de diff, pas de conversion)
+*.tif   binary
+*.tiff  binary
+*.png   binary
+*.jpg   binary
+*.xlsx  binary
+*.pdf   binary
+*.pbf   binary
+
+# Statistiques GitHub : la documentation et les donnees ne comptent pas comme du code
+docs/**      linguist-documentation
+data/**      linguist-vendored
+notebooks/** linguist-documentation
