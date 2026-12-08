@@ -353,6 +353,24 @@ flowchart TD
     class C,E output;
 ```
 
+## Screenshots
+
+### interface 1
+![interface1](screenchots/im1.jpeg)
+
+### interface 2
+![interface3](screenchots/im2.jpeg)
+
+### inteface 3
+![interface2](screenchots/im3.jpeg)
+
+### interface 4
+![interface4](screenchots/im4.jpeg)
+
+### interface 5
+![interface4](screenchots/im5.jpeg)
+
+
 #### Important methodological principles
 
 - Rainfall and heat remain independently measurable.
@@ -598,6 +616,133 @@ Abdelmalek Essaâdi University
 | Risk scoring methodology | PostgreSQL database infrastructure | Interactive maps and territorial visualization |
 | Scoring tests and sensitivity analysis | Docker and reproducibility | Dashboard design and user experience |
 | Dataset and data dictionary documentation | Pipeline reliability and technical documentation | Project demonstration and presentation |
+
+
+## 08. Installation and Execution
+
+The following instructions describe a local Windows PowerShell setup.
+
+### Prerequisites
+
+- Python 3.11 or later.
+- Git.
+- Docker Desktop with Docker Compose.
+- Access to the project repository.
+
+### 8.1 Clone the repository
+
+```powershell
+git clone https://github.com/abdo-maski04/tta-health-access-risk.git
+cd tta-health-access-risk
+```
+
+If the repository is already cloned, simply navigate to its directory:
+
+```powershell
+cd C:\Users\dell\tta-health-access-risk
+```
+
+### 8.2 Activate the Python environment
+
+If the virtual environment already exists:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If it does not exist:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Install the project dependencies:
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 8.3 Start the infrastructure
+
+Start the Docker services:
+
+```powershell
+docker compose up -d
+```
+
+Check the running containers:
+
+```powershell
+docker compose ps
+```
+
+Check service logs if necessary:
+
+```powershell
+docker compose logs --tail=100
+```
+
+### 8.4 Launch the Streamlit application
+
+From the project root, activate the virtual environment and launch the application's Streamlit entry point.
+
+```powershell
+python -m streamlit run app.py
+```
+
+Streamlit normally opens the application at:
+
+```text
+http://localhost:8501
+```
+
+**Important:** `app.py` must be the actual Streamlit entry-point file in the repository root. If the entry point has a different filename or location, replace `app.py` with its actual path.
+
+### 8.5 Access Airflow
+
+If the Airflow webserver is running, open:
+
+```text
+http://localhost:8080
+```
+
+Locate the DAG:
+
+```text
+daily_health_access_risk
+```
+
+Check its status and execution history before triggering a run.
+
+### 8.6 Run tests
+
+Run the project test suite:
+
+```powershell
+python -m pytest -q
+```
+
+Run code-quality checks:
+
+```powershell
+ruff check .
+```
+
+### 8.7 Stop the Docker services
+
+When finished:
+
+```powershell
+docker compose down
+```
+
+This stops and removes the containers while retaining named volumes unless they are explicitly removed.
+
+> **Data safety:** Avoid using `docker compose down -v` unless you intentionally want to delete the associated persistent volumes and their stored data.
+
+---
 
 ### Collaboration
 
