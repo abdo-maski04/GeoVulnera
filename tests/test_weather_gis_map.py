@@ -157,7 +157,9 @@ class WeatherGisTests(unittest.TestCase):
 
         gj_risk, _ = wdl.join_weather_to_geojson(ds, "2026-12-01", "combined_risk")
         by_code_risk = {f["properties"]["commune_code"]: f["properties"] for f in gj_risk["features"]}
-        self.assertEqual(by_code_risk["MA-01-511-0100"]["_fill_color"], "#F97316")  # score 3 -> orange
+        # Couleur du score affiché 0-100 (D-021) : Tanger (M = 1, 5,8 min) = 61,6/100
+        # -> orange de la palette de l'interface (#E5A13A), plus l'ancien orange vif.
+        self.assertEqual(by_code_risk["MA-01-511-0100"]["_fill_color"], "#E5A13A")
         self.assertEqual(by_code_risk["MA-01-151-0323"]["_fill_color"], wdl.UNAVAILABLE_COLOR)
         self.assertEqual(by_code_risk["MA-01-051-0101"]["_fill_color"], wdl.UNAVAILABLE_COLOR)
         # Les 143 autres communes non présentes dans l'échantillon restent gris neutre
@@ -200,7 +202,7 @@ class WeatherGisTests(unittest.TestCase):
         tanger = next(f["properties"] for f in gj["features"] if f["properties"]["commune_code"] == "MA-01-511-0100")
         self.assertEqual(tanger["name_fr"], "Tanger")
         self.assertEqual(tanger["score"], 3)
-        self.assertEqual(tanger["_fill_color"], "#F97316")
+        self.assertEqual(tanger["_fill_color"], "#E5A13A")  # 61,6/100 -> orange (D-021)
 
     def test_streamlit_apptest_weather_drawer_views_and_disabled_layers(self):
         from streamlit.testing.v1 import AppTest

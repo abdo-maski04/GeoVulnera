@@ -37,6 +37,14 @@ from global_risk_data import (
 from jinja2 import Template
 from map_utils import render_map
 from pyproj import Geod
+from score_provider import (
+    couleur_affichee,
+    echelle_affichee,
+    format_score_affiche,
+    libelle_score,
+    niveau_affiche,
+    score_affiche,
+)
 from wellnest_theme import HIGH_CONTRAST_RISK_BADGES, WELLNEST_FONT_STACK, WELLNEST_PALETTE
 
 GEOD = Geod(ellps="WGS84")
@@ -405,9 +413,21 @@ GLOBAL_BASEMAP_TILES = {
 
 
 def _global_risk_fill_color(row: dict[str, Any] | None) -> str:
-    """Couleur stricte d'une commune selon son score global validé (`#94A3B8` si absent)."""
-    if not row or row.get("data_status") != "DATA_AVAILABLE":
+    """Couleur d'une commune selon le score affiché (D-021), `#94A3B8` si absent.
+
+    Passe par `app.score_provider` : score global 0-100 s'il est disponible,
+    sinon calculé à la lecture, sinon score historique. Un seul barème.
+    """
+    if not row:
         return PALETTE_DATATHON["muted"]
+    echelle = echelle_affichee(row)
+    if echelle is None:
+        return PALETTE_DATATHON["muted"]
+    if row.get("data_status") != "DATA_AVAILABLE" and echelle != "0-100":
+        return PALETTE_DATATHON["muted"]
+    couleur_score = couleur_affichee(row)
+    if couleur_score:
+        return couleur_score
     niveau = row.get("niveau")
     if niveau in RISK_LEVEL_COLORS:
         return RISK_LEVEL_COLORS[niveau]
@@ -588,8 +608,7 @@ def build_global_risk_folium_map(
         props = dict(feat.get("properties") or {})
         code = str(props.get("commune_code") or "").strip()
         row = row_by_code.get(code)
-        score_val = row.get("score") if row else None
-        score_txt = f"{int(score_val)}/9 ({row.get('niveau')})" if (row and row.get("data_status") == "DATA_AVAILABLE" and pd.notna(score_val)) else "Indisponible"
+        score_txt = libelle_score(row) if row else "Indisponible"
         temps_txt = f"{row['temps_min']:.1f} min (Cl. {row.get('classe_trajet')})" if (row and pd.notna(row.get("temps_min"))) else "Indisponible"
         props["_gr_score_txt"] = score_txt
         props["_gr_temps_txt"] = temps_txt
@@ -791,11 +810,21 @@ def build_global_risk_folium_map(
     # 6. Légende flottante intégrée dans le conteneur Leaflet (visible y compris en Plein Écran)
     valid_t = df_communes["temps_min"].dropna() if "temps_min" in df_communes else pd.Series(dtype=float)
     over_45_n = int((valid_t > 45.0).sum()) if not valid_t.empty else None
+    v3_legend = bool(
+        not df_communes.empty
+        and "score_global" in df_communes
+        and df_communes["score_global"].notna().any()
+    )
     has_risk_scores = bool(
         not df_communes.empty
-        and "data_status" in df_communes
-        and "score" in df_communes
-        and ((df_communes["data_status"] == "DATA_AVAILABLE") & df_communes["score"].notna()).any()
+        and (
+            v3_legend
+            or (
+                "data_status" in df_communes
+                and "score" in df_communes
+                and ((df_communes["data_status"] == "DATA_AVAILABLE") & df_communes["score"].notna()).any()
+            )
+        )
     )
     embedded_legend = _build_global_risk_legend_html(
         show_risk=show_risk_layer,
@@ -805,6 +834,7 @@ def build_global_risk_folium_map(
         show_relief=show_relief_hydro_layer,
         over_45_count=over_45_n,
         has_risk_scores=has_risk_scores,
+        score_scale="0-100" if v3_legend else "0-9",
         embedded=True,
     )
     map_var = fmap.get_name()
@@ -867,17 +897,29 @@ def _build_global_risk_legend_html(
     show_relief: bool,
     over_45_count: int | None,
     has_risk_scores: bool,
+    score_scale: str = "0-100",
     embedded: bool = False,
 ) -> str:
     sections: list[str] = []
     if show_risk:
-        risk_items = [
-            ("#10B981", "Faible · Vert (0)"),
-            ("#F59E0B", "Modéré · Jaune (1–2)"),
-            ("#F97316", "Élevé · Orange (3–4)"),
-            ("#DC2626", "Critique · Rouge (6–9)"),
-            ("#94A3B8", "En attente"),
-        ]
+        if score_scale == "0-100":
+            risk_items = [
+                ("#10B981", "Faible · Vert (S < 25)"),
+                ("#F59E0B", "Vigilance · Jaune (25–50)"),
+                ("#F97316", "Élevé · Orange (50–85)"),
+                ("#DC2626", "Critique · Rouge (≥ 85)"),
+                ("#94A3B8", "Données manquantes"),
+            ]
+            legend_title = "Niveau de Risque Global (0–100)"
+        else:
+            risk_items = [
+                ("#10B981", "Faible · Vert (0)"),
+                ("#F59E0B", "Modéré · Jaune (1–2)"),
+                ("#F97316", "Élevé · Orange (3–4)"),
+                ("#DC2626", "Critique · Rouge (6–9)"),
+                ("#94A3B8", "En attente"),
+            ]
+            legend_title = "Niveau de Risque Global (0–9)"
         swatches = "".join(
             f"<span style='display:inline-flex;align-items:center;gap:4px;'>"
             f"<i style='display:inline-block;width:10px;height:10px;border-radius:3px;background:{col};flex-shrink:0;'></i>"
@@ -886,7 +928,7 @@ def _build_global_risk_legend_html(
         )
         sections.append(
             "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;'>"
-            "<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>Niveau de Risque Global (0–9)</span>"
+            f"<span style='font-weight:700;color:#0B2235;width:100%;margin-bottom:1px;'>{legend_title}</span>"
             f"{swatches}</div>"
         )
 
@@ -969,27 +1011,54 @@ def _build_global_risk_legend_html(
 
 def _render_global_risk_kpis(kpis: dict[str, Any]) -> None:
     has_risk = bool(kpis.get("has_risk_scores"))
+    is_v3 = kpis.get("score_scale") == "0-100"
     alerts_label = "Alertes actives" if has_risk else "Alertes accessibilité"
+    if is_v3:
+        hc_val = _fmt_gr_number(kpis.get("v3_high_critical_count")) if kpis.get("v3_high_critical_count") is not None else "Indisponible"
+        hc_sub = f"Scores ≥ 50/100 ({kpis.get('v3_available_count', 0)}/146 valides)"
+        pop_val = (
+            _fmt_gr_number(kpis.get("exposed_population"), " hab.")
+            if kpis.get("exposed_population") is not None
+            else (
+                _fmt_gr_number(kpis.get("v3_exposed_population_rouge"), " hab.")
+                if kpis.get("v3_exposed_population_rouge") is not None
+                else "Indisponible"
+            )
+        )
+        pop_sub = (
+            f"Rouge (≥85) : {_fmt_gr_number(kpis.get('rouge_score_count'))} com. · Pop. ≥50 : {_fmt_gr_number(kpis.get('v3_exposed_population_high_critical'), ' hab.')}"
+            if kpis.get("v3_exposed_population_high_critical") is not None
+            else "Indicateur dérivé (Pop × S/100)"
+        )
+    else:
+        hc_val = _fmt_gr_number(kpis["high_critical_count"]) if kpis["high_critical_count"] is not None else "Indisponible"
+        hc_sub = f"Scores 3–9 ({kpis['available_count']}/146 valides)" if has_risk else "En attente weather.risk_daily"
+        pop_val = (
+            _fmt_gr_number(kpis["exposed_population_rouge"], " hab.")
+            if kpis["exposed_population_rouge"] is not None
+            else "Indisponible"
+        )
+        pop_sub = (
+            f"Élevé+critique : {_fmt_gr_number(kpis['exposed_population_high_critical'], ' hab.')}"
+            if kpis["exposed_population_high_critical"] is not None
+            else "En attente weather.risk_daily"
+        )
     cards = [
         ("users", "blue", "Communes", f"{kpis['total_communes']}", "Région TTA (HCP 2024)", "#0D5C75"),
         (
             "shield-alert",
             "aqua" if has_risk else "grey",
             "Risque élevé & critique",
-            _fmt_gr_number(kpis["high_critical_count"]) if kpis["high_critical_count"] is not None else "Indisponible",
-            f"Scores 3–9 ({kpis['available_count']}/146 valides)" if has_risk else "En attente weather.risk_daily",
+            hc_val,
+            hc_sub,
             "#DC2626" if has_risk else "#94A3B8",
         ),
         (
             "users",
             "blue" if has_risk else "grey",
             "Population exposée",
-            _fmt_gr_number(kpis["exposed_population_rouge"], " hab.")
-            if kpis["exposed_population_rouge"] is not None
-            else "Indisponible",
-            f"Élevé+critique : {_fmt_gr_number(kpis['exposed_population_high_critical'], ' hab.')}"
-            if kpis["exposed_population_high_critical"] is not None
-            else "En attente weather.risk_daily",
+            pop_val,
+            pop_sub,
             "#F59E0B" if has_risk else "#94A3B8",
         ),
         (
@@ -1270,17 +1339,28 @@ def render_global_risk_map(
                     st.caption("Cliquez une commune sur la carte pour afficher sa fiche détaillée.")
                 else:
                     st_val = str(row_sel.get("data_status") or "DATA_UNAVAILABLE")
-                    lvl_val = str(row_sel.get("niveau") or "").lower()
-                    sc_val = row_sel.get("score")
-                    if st_val == "DATA_AVAILABLE" and pd.notna(sc_val) and lvl_val in HIGH_CONTRAST_RISK_BADGES:
+                    echelle_sel = echelle_affichee(row_sel)
+                    lvl_val = str(niveau_affiche(row_sel) or "").lower()
+                    sc_val = score_affiche(row_sel)
+                    if echelle_sel is not None and sc_val is not None and lvl_val in HIGH_CONTRAST_RISK_BADGES:
                         badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES[lvl_val]
-                        badge_txt = f"{int(sc_val)}/9 · {lvl_val.upper()}"
+                        badge_txt = f"{format_score_affiche(row_sel)} · {lvl_val.upper()}"
                     else:
                         badge_bg, badge_fg, badge_bd = HIGH_CONTRAST_RISK_BADGES["unavailable"]
                         badge_txt = st_val
 
-                    r_lvl = row_sel.get("rain_level")
-                    h_lvl = row_sel.get("heat_level")
+                    r_st_sel = row_sel.get("rain_status")
+                    h_st_sel = row_sel.get("heat_status")
+                    r_lvl = (
+                        row_sel.get("rain_danger_score")
+                        if pd.notna(r_st_sel) and r_st_sel == "DATA_AVAILABLE"
+                        else (None if pd.notna(r_st_sel) else (row_sel.get("rain_danger_score") if pd.notna(row_sel.get("rain_danger_score")) else row_sel.get("rain_level")))
+                    )
+                    h_lvl = (
+                        row_sel.get("heat_danger_score")
+                        if pd.notna(h_st_sel) and h_st_sel == "DATA_AVAILABLE"
+                        else (None if pd.notna(h_st_sel) else (row_sel.get("heat_danger_score") if pd.notna(row_sel.get("heat_danger_score")) else row_sel.get("heat_level")))
+                    )
                     r_bg, r_fg, r_bd = (
                         HIGH_CONTRAST_RISK_BADGES["rouge"] if (pd.notna(r_lvl) and int(r_lvl) >= 3)
                         else HIGH_CONTRAST_RISK_BADGES["orange"] if (pd.notna(r_lvl) and int(r_lvl) == 2)
@@ -1570,19 +1650,34 @@ def render_global_risk_map(
         with c_t10:
             if top10_df is not None and not top10_df.empty:
                 ordered = top10_df.iloc[::-1]
+                use_v3_top = analytics.get("score_scale") == "0-100" and "score_global" in ordered.columns and ordered["score_global"].notna().any()
+                x_vals = ordered["score_global"].tolist() if use_v3_top else ordered["score"].tolist()
+                lvl_col = "niveau_global" if use_v3_top else "niveau"
+                bar_colors = [
+                    RISK_LEVEL_COLORS.get(n, PALETTE_DATATHON["muted"])
+                    for n in ordered[lvl_col]
+                ]
+                if use_v3_top:
+                    bar_texts = [
+                        f"{float(s):.1f}/100 · {_fmt_gr_number(p, ' hab.')}".replace(".", ",")
+                        if s is not None and pd.notna(s)
+                        else f"—/100 · {_fmt_gr_number(p, ' hab.')}"
+                        for s, p in zip(ordered["score_global"], ordered["population_2024"], strict=False)
+                    ]
+                else:
+                    bar_texts = [
+                        f"{int(s)}/9 · {_fmt_gr_number(p, ' hab.')}"
+                        if s is not None and pd.notna(s)
+                        else f"—/9 · {_fmt_gr_number(p, ' hab.')}"
+                        for s, p in zip(ordered["score"], ordered["population_2024"], strict=False)
+                    ]
                 fig_top = go.Figure(
                     go.Bar(
                         y=ordered["name_fr"].tolist(),
-                        x=ordered["score"].tolist(),
+                        x=x_vals,
                         orientation="h",
-                        marker_color=[
-                            RISK_LEVEL_COLORS.get(n, PALETTE_DATATHON["muted"])
-                            for n in ordered["niveau"]
-                        ],
-                        text=[
-                            f"{int(s)}/9 · {_fmt_gr_number(p, ' hab.')}"
-                            for s, p in zip(ordered["score"], ordered["population_2024"], strict=False)
-                        ],
+                        marker_color=bar_colors,
+                        text=bar_texts,
                         textposition="auto",
                     )
                 )
@@ -1671,7 +1766,7 @@ def render_global_risk_map(
         tbl_rows = []
         for idx_r, (_, r) in enumerate(scoped_df.iterrows()):
             r_bg = "#FFFFFF" if idx_r % 2 == 0 else "#F8FAFC"
-            niv = str(r.get("niveau") or "").lower()
+            niv = str(niveau_affiche(r) or "").lower()
             if niv in HIGH_CONTRAST_RISK_BADGES:
                 nbg, nfg, nbd = HIGH_CONTRAST_RISK_BADGES[niv]
                 niv_pill = (
@@ -1693,7 +1788,7 @@ def render_global_risk_map(
                 f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(st_txt)}</span>"
             )
 
-            sc_str = f"{int(r['score'])}/9" if pd.notna(r.get("score")) else "—"
+            sc_str = format_score_affiche(r)
             dng_str = f"{int(r['danger'])}/3" if pd.notna(r.get("danger")) else "—"
             cls_str = f"Cl. {int(r['classe_trajet'])}" if pd.notna(r.get("classe_trajet")) else "—"
             rain_str = f"{float(r['precip_mm']):.1f}" if pd.notna(r.get("precip_mm")) else "—"

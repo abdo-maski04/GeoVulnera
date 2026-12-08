@@ -21,6 +21,40 @@ from typing import Any
 
 import pandas as pd
 
+# Point d'accès unique au score affiché (D-021) : colonne en base -> calcul à la
+# lecture -> score historique. Import tolérant (app/ ou package app.*).
+try:  # pragma: no cover - dépend du contexte d'exécution
+    from score_provider import (
+        echelle_affichee,
+        format_score_affiche,
+        niveau_affiche,
+        score_affiche,
+        score_calcule,
+    )
+except Exception:  # pragma: no cover
+    try:
+        from app.score_provider import (
+            echelle_affichee,
+            format_score_affiche,
+            niveau_affiche,
+            score_affiche,
+            score_calcule,
+        )
+    except Exception:
+        def score_calcule(row, config=None):  # type: ignore
+            return None, None, {}
+
+        def score_affiche(row, config=None):  # type: ignore
+            return None
+
+        def niveau_affiche(row, config=None):  # type: ignore
+            return None
+
+        def echelle_affichee(row, config=None):  # type: ignore
+            return None
+
+        def format_score_affiche(row, config=None):  # type: ignore
+            return "—"
 try:
     import streamlit as st
 except ImportError:
@@ -195,6 +229,8 @@ def query_postgres_global_risk() -> dict[str, Any]:
             "weather_daily": 0,
         },
         "archive_period": None,
+        "has_v3_columns": False,
+        "has_weather_metrics_columns": False,
     }
     try:
         from src.tta_risk.db.database import get_connection
@@ -227,12 +263,39 @@ def query_postgres_global_risk() -> dict[str, Any]:
                 summary["archive_period"] = f"{min_d.isoformat()} → {max_d.isoformat()}"
 
             # 2. Lecture prioritaire de `weather.risk_daily` + `weather.thresholds`
+            cur.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'weather' AND table_name = 'risk_daily'
+                """
+            )
+            risk_cols = {str(r[0]) for r in cur.fetchall()}
+            has_v3_cols = {"score_global", "niveau_global"}.issubset(risk_cols)
+            has_weather_cols = {"rain_danger_score", "heat_danger_score", "rain_status", "heat_status"}.issubset(risk_cols)
+            summary["has_v3_columns"] = has_v3_cols
+            summary["has_weather_metrics_columns"] = has_weather_cols
+
             cur.execute("SELECT MAX(forecast_issued_on), MAX(computed_at) FROM weather.risk_daily")
             latest_risk_issued, max_computed_at = cur.fetchone()
 
             if latest_risk_issued is not None:
+                v3_select = (
+                    "r.score_global, r.niveau_global"
+                    if has_v3_cols
+                    else "NULL::numeric(5,2) AS score_global, NULL::text AS niveau_global"
+                )
+                weather_select = (
+                    "r.rain_danger_score, r.heat_danger_score, r.rain_status, r.heat_status, "
+                    "r.rain_quality, r.rain_pattern, r.precip_24h, r.precip_forecast_3d"
+                    if has_weather_cols
+                    else "NULL::smallint AS rain_danger_score, NULL::smallint AS heat_danger_score, "
+                    "NULL::text AS rain_status, NULL::text AS heat_status, "
+                    "NULL::text AS rain_quality, NULL::text AS rain_pattern, "
+                    "NULL::real AS precip_24h, NULL::real AS precip_forecast_3d"
+                )
                 cur.execute(
-                    """
+                    f"""
                     SELECT r.commune_code,
                            r.forecast_issued_on,
                            r.target_date,
@@ -245,6 +308,8 @@ def query_postgres_global_risk() -> dict[str, Any]:
                            r.classe_trajet,
                            r.score,
                            r.niveau,
+                           {v3_select},
+                           {weather_select},
                            r.raison,
                            r.data_status,
                            r.computed_at,
@@ -287,6 +352,16 @@ def query_postgres_global_risk() -> dict[str, Any]:
                            NULL::smallint AS classe_trajet,
                            NULL::smallint AS score,
                            NULL::text AS niveau,
+                           NULL::numeric(5,2) AS score_global,
+                           NULL::text AS niveau_global,
+                           NULL::smallint AS rain_danger_score,
+                           NULL::smallint AS heat_danger_score,
+                           NULL::text AS rain_status,
+                           NULL::text AS heat_status,
+                           NULL::text AS rain_quality,
+                           NULL::text AS rain_pattern,
+                           NULL::real AS precip_24h,
+                           NULL::real AS precip_forecast_3d,
                            NULL::text AS raison,
                            'DATA_UNAVAILABLE'::text AS data_status,
                            f.ingested_at AS computed_at,
@@ -338,6 +413,16 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
         "classe_trajet": _clean_int(raw.get("classe_trajet")),
         "score": _clean_int(raw.get("score")),
         "niveau": _clean_str(raw.get("niveau")),
+        "score_global": _clean_float(raw.get("score_global")),
+        "niveau_global": _clean_str(raw.get("niveau_global")),
+        "rain_danger_score": _clean_int(raw.get("rain_danger_score")),
+        "heat_danger_score": _clean_int(raw.get("heat_danger_score")),
+        "rain_status": _clean_str(raw.get("rain_status")),
+        "heat_status": _clean_str(raw.get("heat_status")),
+        "rain_quality": _clean_str(raw.get("rain_quality")),
+        "rain_pattern": _clean_str(raw.get("rain_pattern")),
+        "precip_24h": _clean_float(raw.get("precip_24h")),
+        "precip_forecast_3d": _clean_float(raw.get("precip_forecast_3d")),
         "raison": _clean_str(raw.get("raison")),
         "data_status": _clean_str(raw.get("data_status")) or "DATA_UNAVAILABLE",
         "computed_at": ca_str,
@@ -379,6 +464,8 @@ def build_global_risk_dataset(
     return {
         "pg_status": pg.get("pg_status", "DB_UNAVAILABLE"),
         "error_detail": pg.get("error_detail"),
+        "has_v3_columns": bool(pg.get("has_v3_columns")),
+        "has_weather_metrics_columns": bool(pg.get("has_weather_metrics_columns")),
         "table_counts": pg.get("table_counts") or {},
         "archive_period": pg.get("archive_period"),
         "forecast_issued_on": pg.get("forecast_issued_on"),
@@ -439,6 +526,57 @@ def build_global_risk_table(dataset: dict[str, Any], selected_date: str | None) 
             danger = None
             raison = None
 
+        rain_danger_score = _clean_int(rec.get("rain_danger_score")) if rec else None
+        heat_danger_score = _clean_int(rec.get("heat_danger_score")) if rec else None
+        rain_status = _clean_str(rec.get("rain_status")) if rec else None
+        heat_status = _clean_str(rec.get("heat_status")) if rec else None
+        rain_quality = _clean_str(rec.get("rain_quality")) if rec else None
+        rain_pattern = _clean_str(rec.get("rain_pattern")) if rec else None
+        precip_24h = _clean_float(rec.get("precip_24h")) if rec else None
+        precip_forecast_3d = _clean_float(rec.get("precip_forecast_3d")) if rec else None
+
+        # ---- Score affiché 0-100 (D-021) : base -> calcul (priorisant rain_danger_score/heat_danger_score)
+        row_score = {
+            "data_status": data_status,
+            "score_global": _clean_float(rec.get("score_global")) if rec else None,
+            "niveau_global": _clean_str(rec.get("niveau_global")) if rec else None,
+            "rain_danger_score": rain_danger_score,
+            "heat_danger_score": heat_danger_score,
+            "rain_status": rain_status,
+            "heat_status": heat_status,
+            "rain_level": rain_level,
+            "heat_level": heat_level,
+            "temps_min": temps_min,
+            "score": score,
+            "niveau": niveau,
+        }
+        sep_ok = (
+            rain_status == "DATA_AVAILABLE"
+            and heat_status == "DATA_AVAILABLE"
+            and rain_danger_score is not None
+            and heat_danger_score is not None
+        )
+        score_valeur = None
+        niveau_valeur = None
+        score_source = None
+        if data_status == "DATA_AVAILABLE" or sep_ok:
+            if row_score["score_global"] is not None:
+                score_valeur = row_score["score_global"]
+                niveau_valeur = row_score["niveau_global"] or niveau_affiche(row_score)
+                score_source = "BASE"
+            else:
+                score_calc, niveau_calc, _ = score_calcule(row_score)
+                if score_calc is not None:
+                    score_valeur, niveau_valeur, score_source = score_calc, niveau_calc, "CALCULE"
+                elif score is not None:
+                    # Jamais injecter un score 0-9 dans score_global (aucun mélange d'échelles)
+                    score_source = "HISTORIQUE"
+
+        # ---- Population exposée = population × S/100 (propriété dérivée, jamais un facteur)
+        population_brute = _clean_int(c.get("population_2024"))
+        population_exposee = None
+        if population_brute is not None and score_valeur is not None:
+            population_exposee = int(round(float(population_brute) * float(score_valeur) / 100.0))
         rows.append(
             {
                 "commune_code": code,
@@ -471,6 +609,18 @@ def build_global_risk_table(dataset: dict[str, Any], selected_date: str | None) 
                 "hospital_lon": _clean_float(tt.get("hospital_lon")),
                 "score": score,
                 "niveau": niveau,
+                "score_global": score_valeur,
+                "niveau_global": niveau_valeur,
+                "score_source": score_source,
+                "population_exposee": population_exposee,
+                "rain_danger_score": rain_danger_score,
+                "heat_danger_score": heat_danger_score,
+                "rain_status": rain_status,
+                "heat_status": heat_status,
+                "rain_quality": rain_quality,
+                "rain_pattern": rain_pattern,
+                "precip_24h": precip_24h,
+                "precip_forecast_3d": precip_forecast_3d,
                 "raison": raison,
                 "data_status": data_status,
             }
@@ -489,15 +639,44 @@ def build_justified_alerts(df: pd.DataFrame, pg_status: str) -> pd.DataFrame:
         name = row["name_fr"]
         prov = row["province"]
         status = row["data_status"]
-        score = row["score"]
-        r_lvl = row["rain_level"]
-        h_lvl = row["heat_level"]
+        r_st = _clean_str(row.get("rain_status"))
+        h_st = _clean_str(row.get("heat_status"))
+        r_lvl = (
+            _clean_int(row.get("rain_danger_score"))
+            if r_st == "DATA_AVAILABLE"
+            else (None if r_st is not None else (_clean_int(row.get("rain_danger_score")) if _clean_int(row.get("rain_danger_score")) is not None else row["rain_level"]))
+        )
+        h_lvl = (
+            _clean_int(row.get("heat_danger_score"))
+            if h_st == "DATA_AVAILABLE"
+            else (None if h_st is not None else (_clean_int(row.get("heat_danger_score")) if _clean_int(row.get("heat_danger_score")) is not None else row["heat_level"]))
+        )
         precip = row["precip_mm"]
         tmax = row["tmax_c"]
         temps = row["temps_min"]
 
-        if status == "DATA_AVAILABLE" and pd.notna(score):
-            sc_int = int(score)
+        # Alertes pilotées par le score affiché (V3 si disponible, sinon repli explicite 0-9).
+        echelle = echelle_affichee(row)
+        niveau_row = niveau_affiche(row)
+        score_row = score_affiche(row)
+        if echelle == "0-100" and niveau_row in {"rouge", "orange", "jaune"} and score_row is not None:
+            degrade = {"rouge": "Risque critique", "orange": "Risque élevé", "jaune": "Vigilance"}[niveau_row]
+            d_txt = f"{int(row['danger'])}/3" if pd.notna(row.get("danger")) else "—"
+            c_txt = f"cl. {int(row['classe_trajet'])}" if pd.notna(row.get("classe_trajet")) else "—"
+            rsn_txt = row.get("raison") or "météo combinée"
+            alerts.append(
+                {
+                    "commune_code": code,
+                    "commune": name,
+                    "province": prov,
+                    "catégorie": degrade,
+                    "priorité": {"rouge": 1, "orange": 2, "jaune": 3}[niveau_row],
+                    "indicateur": f"Score {format_score_affiche(row)} ({niveau_row})",
+                    "détail": f"Météo {d_txt} × Trajet {c_txt} · Facteur : {rsn_txt}",
+                }
+            )
+        elif echelle == "0-9" and status == "DATA_AVAILABLE" and score_row is not None:
+            sc_int = int(score_row)
             if sc_int >= 6:
                 alerts.append(
                     {
@@ -622,27 +801,63 @@ def compute_global_kpis(
     insuff_count = int((df["data_status"] == "DATA_INSUFFICIENT").sum()) if not df.empty else 0
     unavail_count = int((df["data_status"] == "DATA_UNAVAILABLE").sum()) if not df.empty else total_communes
 
-    has_risk_scores = pg_status == "CONNECTED" and avail_count > 0
+    v3_avail_mask = df["score_global"].notna() if (not df.empty and "score_global" in df.columns) else pd.Series(dtype=bool)
+    v3_active = pg_status == "CONNECTED" and bool(v3_avail_mask.any())
+    has_risk_scores = pg_status == "CONNECTED" and (avail_count > 0 or v3_active)
     if has_risk_scores:
         high_crit_mask = avail_mask & (df["score"] >= 3)
-        high_crit_count: int | None = int(high_crit_mask.sum())
+        high_crit_count: int | None = int(high_crit_mask.sum()) if avail_count > 0 else 0
         rouge_mask = avail_mask & (df["niveau"] == "rouge")
-        exposed_pop_rouge: int | None = int(df.loc[rouge_mask, "population_2024"].dropna().sum())
-        exposed_pop_high_crit: int | None = int(df.loc[high_crit_mask, "population_2024"].dropna().sum())
+        exposed_pop_rouge: int | None = int(df.loc[rouge_mask, "population_2024"].dropna().sum()) if avail_count > 0 else 0
+        exposed_pop_high_crit: int | None = int(df.loc[high_crit_mask, "population_2024"].dropna().sum()) if avail_count > 0 else 0
+        # --- indicateurs V3 (D-021) : jamais mélangés avec l'échelle 0-9
+        if v3_active:
+            v3_high_mask = v3_avail_mask & (df["score_global"] >= 50.0)
+            v3_rouge_mask = v3_avail_mask & (df["niveau_global"] == "rouge")
+            v3_high_critical_count: int | None = int(v3_high_mask.sum())
+            v3_exposed_population_rouge: int | None = int(df.loc[v3_rouge_mask, "population_2024"].dropna().sum())
+            v3_exposed_population_high_critical: int | None = int(df.loc[v3_high_mask, "population_2024"].dropna().sum())
+            exposed_population: int | None = (
+                int(df.loc[v3_avail_mask, "population_exposee"].dropna().sum())
+                if "population_exposee" in df.columns
+                else None
+            )
+            rouge_score: int | None = int(v3_rouge_mask.sum())
+            score_scale: str | None = "0-100"
+        else:
+            v3_high_critical_count = None
+            v3_exposed_population_rouge = None
+            v3_exposed_population_high_critical = None
+            exposed_population = None
+            rouge_score = None
+            score_scale = "0-9"
     else:
         high_crit_count = None
         exposed_pop_rouge = None
         exposed_pop_high_crit = None
+        v3_high_critical_count = None
+        v3_exposed_population_rouge = None
+        v3_exposed_population_high_critical = None
+        exposed_population = None
+        rouge_score = None
+        score_scale = None
 
     return {
         "total_communes": total_communes,
         "high_critical_count": high_crit_count,
         "exposed_population_rouge": exposed_pop_rouge,
         "exposed_population_high_critical": exposed_pop_high_crit,
+        "v3_high_critical_count": v3_high_critical_count,
+        "v3_exposed_population_rouge": v3_exposed_population_rouge,
+        "v3_exposed_population_high_critical": v3_exposed_population_high_critical,
+        "exposed_population": exposed_population,
+        "rouge_score_count": rouge_score,
+        "score_scale": score_scale,
         "avg_access_min": avg_access_min,
         "over_45_count": over_45_count,
         "alerts_count": int(len(alerts_df)) if alerts_df is not None else 0,
         "available_count": avail_count,
+        "v3_available_count": int(v3_avail_mask.sum()) if not df.empty and "score_global" in df.columns else 0,
         "insufficient_count": insuff_count,
         "unavailable_count": unavail_count,
         "has_risk_scores": has_risk_scores,
@@ -656,18 +871,36 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
             "risk_distribution": [],
             "top10": pd.DataFrame(),
             "dominant_factors": [],
+            "score_scale": None,
         }
 
-    avail = df[(df["data_status"] == "DATA_AVAILABLE") & df["score"].notna()]
-    level_specs = (
-        ("rouge", "Critique — Rouge (6–9)", RISK_LEVEL_COLORS["rouge"]),
-        ("orange", "Élevé — Orange (3–4)", RISK_LEVEL_COLORS["orange"]),
-        ("jaune", "Modéré — Jaune (1–2)", RISK_LEVEL_COLORS["jaune"]),
-        ("vert", "Faible — Vert (0)", RISK_LEVEL_COLORS["vert"]),
-    )
+    v3_active = "score_global" in df.columns and bool(df["score_global"].notna().any())
+    if v3_active:
+        avail = df[df["score_global"].notna()]
+        level_col = "niveau_global"
+        sort_col = "score_global"
+        score_scale = "0-100"
+        level_specs = (
+            ("rouge", "Critique — Rouge (≥ 85)", RISK_LEVEL_COLORS["rouge"]),
+            ("orange", "Élevé — Orange (50–85)", RISK_LEVEL_COLORS["orange"]),
+            ("jaune", "Vigilance — Jaune (25–50)", RISK_LEVEL_COLORS["jaune"]),
+            ("vert", "Faible — Vert (< 25)", RISK_LEVEL_COLORS["vert"]),
+        )
+    else:
+        avail = df[(df["data_status"] == "DATA_AVAILABLE") & df["score"].notna()]
+        level_col = "niveau"
+        sort_col = "score"
+        score_scale = "0-9" if len(avail) > 0 else None
+        level_specs = (
+            ("rouge", "Critique — Rouge (6–9)", RISK_LEVEL_COLORS["rouge"]),
+            ("orange", "Élevé — Orange (3–4)", RISK_LEVEL_COLORS["orange"]),
+            ("jaune", "Modéré — Jaune (1–2)", RISK_LEVEL_COLORS["jaune"]),
+            ("vert", "Faible — Vert (0)", RISK_LEVEL_COLORS["vert"]),
+        )
+
     dist_rows = []
     for key, label, color in level_specs:
-        sub = avail[avail["niveau"] == key]
+        sub = avail[avail[level_col] == key]
         dist_rows.append(
             {
                 "niveau": key,
@@ -677,8 +910,8 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
                 "color": color,
             }
         )
-    insuff = df[df["data_status"] == "DATA_INSUFFICIENT"]
-    unavail = df[df["data_status"] == "DATA_UNAVAILABLE"]
+    insuff = df[df["data_status"] == "DATA_INSUFFICIENT"] if not v3_active else df[(df["data_status"] == "DATA_INSUFFICIENT") & df["score_global"].isna()]
+    unavail = df[df["data_status"] == "DATA_UNAVAILABLE"] if not v3_active else df[(df["data_status"] == "DATA_UNAVAILABLE") & df["score_global"].isna()]
     if len(insuff) > 0:
         dist_rows.append(
             {
@@ -700,10 +933,10 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
             }
         )
 
-    # Top 10 communes exposées : uniquement celles ayant un score DATA_AVAILABLE (sinon top temps d'accès pour transparence)
+    # Top 10 communes exposées : cohérent avec l'échelle active (0-100 en priorité, sinon 0-9)
     if len(avail) > 0:
         top10 = avail.sort_values(
-            by=["score", "population_2024", "temps_min", "name_fr"],
+            by=[sort_col, "population_2024", "temps_min", "name_fr"],
             ascending=[False, False, False, True],
             na_position="last",
         ).head(10).reset_index(drop=True)
@@ -731,6 +964,7 @@ def compute_global_analytics(df: pd.DataFrame) -> dict[str, Any]:
         "risk_distribution": dist_rows,
         "top10": top10,
         "dominant_factors": dominant_rows,
+        "score_scale": score_scale,
     }
 
 
@@ -746,7 +980,7 @@ def explain_commune_risk(row: dict[str, Any] | pd.Series, pg_status: str) -> str
 
     temps_txt = f"{float(temps):.1f} min" if _clean_float(temps) is not None else "temps indisponible"
 
-    if pg_status in {"DB_UNAVAILABLE", "EMPTY", "RISK_EMPTY_FORECAST_ONLY"} or status != "DATA_AVAILABLE" or score is None:
+    if pg_status in {"DB_UNAVAILABLE", "EMPTY", "RISK_EMPTY_FORECAST_ONLY"} or (status != "DATA_AVAILABLE" and _clean_float(row.get("score_global")) is None):
         if status == "DATA_INSUFFICIENT":
             return (
                 f"Score global non calculable (DATA_INSUFFICIENT) : au moins un seuil climatique "
@@ -765,8 +999,40 @@ def explain_commune_risk(row: dict[str, Any] | pd.Series, pg_status: str) -> str
         "eloignement": "l'éloignement routier vers l'hôpital (facteur dominant)",
     }.get(str(raison), "le croisement météo × trajet")
 
+    score_base = _clean_float(row.get("score_global"))
+    niveau_base = _clean_str(row.get("niveau_global"))
+    score_calc, niveau_calc, detail = score_calcule(row)
+    score_aff = score_base if score_base is not None else score_calc
+    niveau_aff = (niveau_base or niveau_affiche(row)) if score_base is not None else niveau_calc
+
+    r_val = _clean_int(row.get("rain_danger_score"))
+    if r_val is None and _clean_str(row.get("rain_status")) is None:
+        r_val = _clean_int(row.get("rain_level"))
+    h_val = _clean_int(row.get("heat_danger_score"))
+    if h_val is None and _clean_str(row.get("heat_status")) is None:
+        h_val = _clean_int(row.get("heat_level"))
+    r_txt = f"{r_val}/3" if r_val is not None else "—"
+    h_txt = f"{h_val}/3" if h_val is not None else "—"
+
+    if score_aff is not None and niveau_aff is not None:
+        meteo = detail.get("M")
+        acces = detail.get("A")
+        meteo_txt = f"{float(meteo):.2f}".replace(".", ",") if meteo is not None else "—"
+        acces_txt = f"{float(acces):.2f}".replace(".", ",") if acces is not None else "—"
+        score_txt = f"{float(score_aff):.1f}".replace(".", ",")
+        return (
+            f"Score global {score_txt}/100 ({niveau_aff}) = météo M {meteo_txt} "
+            f"(pluie {r_txt}, chaleur {h_txt}) "
+            f"× accès (0,60 + 0,40 × {acces_txt}) pour {temps_txt} vers {hospital} "
+            f"(classe {classe or '—'}). Explication D-018 : {reason_text}."
+        )
+
+    if score is not None and danger is not None and classe is not None:
+        return (
+            f"Score global {int(score)}/9 ({row.get('niveau')}) = danger météo {int(danger)}/3 × "
+            f"classe d'accès {int(classe)}/3 ({temps_txt} vers {hospital}). "
+            f"Explication D-018 : {reason_text}."
+        )
     return (
-        f"Score global {int(score)}/9 ({row.get('niveau')}) = danger météo {int(danger)}/3 × "
-        f"classe d'accès {int(classe)}/3 ({temps_txt} vers {hospital}). "
-        f"Explication D-018 : {reason_text}."
+        f"Score global indisponible ({status}) : accessibilité {temps_txt} vers {hospital}."
     )

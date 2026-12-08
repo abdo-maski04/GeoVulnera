@@ -441,3 +441,75 @@ def test_read_risk_daily_adapts_to_legacy_and_extended_schemas():
         df_ext = database.read_risk_daily(date(2026, 12, 3))
     assert list(df_ext.columns) == [*database.COLONNES_RISK_ETENDUES, "computed_at"]
     assert fake_cursor.execute.call_args_list[-1][0][0] == database.read_risk_daily_extended_query
+
+
+def test_upsert_risk_extended_resets_stale_v3_columns_when_migrated():
+    # 1. Avec score_global & niveau_global en base, load_risk_rows utilise la variante reset
+    fake_cursor = MagicMock()
+    fake_cursor.fetchall.return_value = [
+        (c,) for c in (*database.COLONNES_RISK_ETENDUES, "score_global", "niveau_global")
+    ]
+    fake_conn = MagicMock()
+    fake_conn.__enter__.return_value = fake_conn
+    fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+
+    row_available = (
+        "MA-01-051-0101", "2026-12-03", "2026-12-03", 15.0, 20.0,
+        2, 0, 2, "rain", 3, 6, "rouge", "pluie", DATA_AVAILABLE,
+        15.0, 2, 22.0, 1, 2, DATA_AVAILABLE, "COMPLETE", "pic_intense_24h",
+        0, DATA_AVAILABLE,
+    )
+    with patch.object(database, "get_connection", return_value=fake_conn):
+        database.load_risk_rows([row_available])
+
+    sql_used = fake_cursor.executemany.call_args[0][0]
+    assert sql_used == database.upsert_risk_extended_reset_global_query
+    assert "score_global           = NULL" in sql_used
+    assert "niveau_global          = NULL" in sql_used
+
+    # 2. Vérification en SQLite mémoire :
+    #    - une mise à jour DATA_AVAILABLE réinitialise score_global / niveau_global devenus obsolètes
+    #    - une exécution dégradée ne touche ni les métriques ni score_global / niveau_global existants
+    sql_sqlite = (
+        database.upsert_risk_extended_reset_global_query.replace("weather.risk_daily", "risk_daily")
+        .replace("%s", "?")
+        .replace("now()", "CURRENT_TIMESTAMP")
+    )
+    with sqlite3.connect(":memory:") as sconn:
+        _create_sqlite_risk_daily(sconn)
+        sconn.execute("ALTER TABLE risk_daily ADD COLUMN score_global REAL")
+        sconn.execute("ALTER TABLE risk_daily ADD COLUMN niveau_global TEXT")
+
+        sconn.execute(sql_sqlite, row_available)
+        sconn.execute(
+            "UPDATE risk_daily SET score_global = 88.5, niveau_global = 'rouge' "
+            "WHERE commune_code = 'MA-01-051-0101'"
+        )
+
+        # Exécution dégradée -> rien n'est écrasé, score_global reste intact
+        row_degraded = (
+            "MA-01-051-0101", "2026-12-03", "2026-12-03", None, 20.0,
+            None, 0, None, None, 3, None, None, None, DATA_UNAVAILABLE,
+            None, None, None, None, None, DATA_UNAVAILABLE, "UNAVAILABLE", "donnees_insuffisantes",
+            0, DATA_AVAILABLE,
+        )
+        sconn.execute(sql_sqlite, row_degraded)
+        sc_after_deg, niv_after_deg = sconn.execute(
+            "SELECT score_global, niveau_global FROM risk_daily WHERE commune_code = 'MA-01-051-0101'"
+        ).fetchone()
+        assert sc_after_deg == pytest.approx(88.5)
+        assert niv_after_deg == "rouge"
+
+        # Nouvelle prévision valide -> score_global et niveau_global sont remis à NULL
+        row_new_avail = (
+            "MA-01-051-0101", "2026-12-03", "2026-12-03", 0.0, 18.0,
+            0, 0, 0, "none", 3, 0, "vert", "eloignement", DATA_AVAILABLE,
+            0.0, 0, 0.0, 0, 0, DATA_AVAILABLE, "COMPLETE", "aucun_danger",
+            0, DATA_AVAILABLE,
+        )
+        sconn.execute(sql_sqlite, row_new_avail)
+        sc_after_upd, niv_after_upd = sconn.execute(
+            "SELECT score_global, niveau_global FROM risk_daily WHERE commune_code = 'MA-01-051-0101'"
+        ).fetchone()
+        assert sc_after_upd is None
+        assert niv_after_upd is None

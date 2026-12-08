@@ -63,6 +63,23 @@ RANKING_FILTER_DEFAULTS = {
 }
 
 
+def _score_affiche_texte(row):
+    """Formate le score affiché (0-100 prioritaire, repli 0-9 explicite sans mélanger)."""
+    try:
+        from score_provider import format_score_affiche
+
+        txt = format_score_affiche(row)
+        return None if txt == "—" else txt
+    except Exception:  # pragma: no cover
+        try:
+            from app.score_provider import format_score_affiche
+
+            txt = format_score_affiche(row)
+            return None if txt == "—" else txt
+        except Exception:
+            return None
+
+
 def _fmt(value: Any, digits: int = 0) -> str:
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return "Données non disponibles"
@@ -2197,7 +2214,8 @@ def _build_alerts_command_rows(
         metrics_parts: list[str] = []
 
         if score is not None:
-            metrics_parts.append(f"Score {score}/9")
+            _score_txt = _score_affiche_texte(r)
+            metrics_parts.append(f"Score {_score_txt}" if _score_txt is not None else f"Score {score}/9")
 
         # 1. Pluie / Inondation (données live uniquement)
         rain_triggered = False
