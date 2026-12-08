@@ -11,7 +11,6 @@ import streamlit as st
 from components.chart_card import chart_card
 from components.filter_panel import multiselect_filter
 from components.header import page_header
-from components.icons import icon_tile
 from components.kpi_card import kpi_row
 from components.perf import run_fragment
 from components.sidebar import DASHBOARDS, NAVIGATION_ICONS
@@ -653,7 +652,6 @@ def render_overview(
             ),
         )
 
-    map_button_clicked = False
     provincial_rows = build_provincial_summary(
         filtered,
         shown_facilities,

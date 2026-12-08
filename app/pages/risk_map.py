@@ -27,7 +27,6 @@ from global_risk_data import (
     ACCESS_CLASS_COLORS,
     PALETTE_DATATHON,
     RISK_LEVEL_COLORS,
-    build_global_risk_dataset,
     build_global_risk_table,
     build_justified_alerts,
     build_priority_communes_table,
