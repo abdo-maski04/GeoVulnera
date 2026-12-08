@@ -52,8 +52,6 @@ def table_card(
                 dataframe_kwargs["height"] = height
             st.dataframe(rows, **dataframe_kwargs)
         else:
-            st.markdown(
-                "<div class='tta-table-empty'>Données non disponibles.</div>",
-                unsafe_allow_html=True,
-            )
+            # Tableau sans lignes : on n'affiche aucun bloc « Données non disponibles ».
+            return
 
