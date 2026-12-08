@@ -27,7 +27,6 @@ from global_risk_data import (
     ACCESS_CLASS_COLORS,
     PALETTE_DATATHON,
     RISK_LEVEL_COLORS,
-    build_global_risk_dataset,
     build_global_risk_table,
     build_justified_alerts,
     build_priority_communes_table,
@@ -255,22 +254,6 @@ def render_interactive_risk_map(
     """Point d'entrée unifié de la section Cartes & Risques (4 vues harmonisées Wellnest)."""
     page_header("Interactive Risk Map", "Carte des risques globaux", compact=True)
 
-    total_pop = sum(c.get("population_2024", 0) or 0 for c in communes)
-    total_communes = len(communes)
-    official_public = sum(
-        1
-        for f in facilities
-        if f.get("facility_tier") == "PUBLIC_CORE"
-        and f.get("validation_status") == "OFFICIAL_MINISTRY"
-        and f.get("category_code") in ("HOSP_RECONCILED", "HOSPITAL", "HP", "HR")
-    ) or 16
-    validated_pharmacies = sum(
-        1
-        for f in facilities
-        if f.get("facility_tier") == "PRIVATE_VALID"
-        and f.get("category_code") == "PHARMACY"
-    ) or 722
-
     st.markdown(
         """
         <style>
@@ -315,40 +298,13 @@ def render_interactive_risk_map(
     if st.session_state["geovulnera_active_map_selector"] not in map_options:
         st.session_state["geovulnera_active_map_selector"] = map_options[0]
 
-    col_tabs, col_metrics = st.columns([2.25, 1.35], vertical_alignment="center")
-    with col_tabs:
-        map_tabs = st.radio(
-            "Sélectionnez la carte interactive :",
-            map_options,
-            horizontal=True,
-            key="geovulnera_active_map_selector",
-            label_visibility="collapsed",
-        )
-
-    with col_metrics:
-        st.markdown(
-            f"""
-            <div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;">
-                <div style="background:#FFFFFF;border:1px solid #E6EBEF;border-radius:12px;padding:6px 12px;text-align:center;">
-                    <div style="font-size:0.65rem;font-weight:600;color:#7C8B99;text-transform:uppercase;">Population</div>
-                    <div style="font-size:0.9rem;font-weight:700;color:#1E3A52;">{total_pop:,}</div>
-                </div>
-                <div style="background:#FFFFFF;border:1px solid #E6EBEF;border-radius:12px;padding:6px 12px;text-align:center;">
-                    <div style="font-size:0.65rem;font-weight:600;color:#7C8B99;text-transform:uppercase;">Communes</div>
-                    <div style="font-size:0.9rem;font-weight:700;color:#1E3A52;">{total_communes}</div>
-                </div>
-                <div style="background:#FFFFFF;border:1px solid #E6EBEF;border-radius:12px;padding:6px 12px;text-align:center;">
-                    <div style="font-size:0.65rem;font-weight:600;color:#7C8B99;text-transform:uppercase;">Hôpitaux</div>
-                    <div style="font-size:0.9rem;font-weight:700;color:#1E3A52;">{official_public}</div>
-                </div>
-                <div style="background:#FFFFFF;border:1px solid #E6EBEF;border-radius:12px;padding:6px 12px;text-align:center;">
-                    <div style="font-size:0.65rem;font-weight:600;color:#7C8B99;text-transform:uppercase;">Pharmacies</div>
-                    <div style="font-size:0.9rem;font-weight:700;color:#1E3A52;">{validated_pharmacies}</div>
-                </div>
-            </div>
-            """.replace(",", " "),
-            unsafe_allow_html=True,
-        )
+    map_tabs = st.radio(
+        "Sélectionnez la carte interactive :",
+        map_options,
+        horizontal=True,
+        key="geovulnera_active_map_selector",
+        label_visibility="collapsed",
+    )
 
     if map_tabs == "Carte Sanitaire & Démographique":
         from pages.health_map import render_health_map
@@ -1674,69 +1630,6 @@ def render_global_risk_map(
                                 <strong>Analyse / Facteur dominant :</strong> {html.escape(explain_commune_risk(row_sel, pg_status))}
                             </div>
                             """,
-                            unsafe_allow_html=True,
-                        )
-
-                with st.container(border=True):
-                    st.markdown(title_with_icon("bell", f"Centre d'alertes ({len(alerts_df)})", tone="blue", size=17, tile_size=30), unsafe_allow_html=True)
-                    cat_opts = (
-                        ["Toutes", "Accessibilité > 45 min", "Météo", "Risque critique", "Risque élevé", "Pluie", "Chaleur"]
-                        if kpis["has_risk_scores"]
-                        else ["Toutes", "Accessibilité > 45 min", "Météo"]
-                    )
-                    picked_cat = st.selectbox("Filtrer les alertes", cat_opts, key="gr_alert_category")
-                    if alerts_df.empty or picked_cat == "Toutes":
-                        filtered_alerts = alerts_df
-                    elif picked_cat == "Météo":
-                        filtered_alerts = alerts_df[
-                            alerts_df["catégorie"].isin(["Pluie", "Chaleur", "Risque critique", "Risque élevé"])
-                        ]
-                    else:
-                        filtered_alerts = alerts_df[alerts_df["catégorie"] == picked_cat]
-
-                    if pg_status != "CONNECTED":
-                        st.caption(
-                            "Alertes météo non générées sans scores validés en base ; "
-                            "seules les alertes structurelles ORS v2 apparaissent."
-                        )
-                    if filtered_alerts.empty:
-                        st.caption("Aucune alerte active pour cette sélection.")
-                    else:
-                        alert_rows_html = []
-                        for idx_a, (_, ar) in enumerate(filtered_alerts.iterrows()):
-                            row_bg = "#FFFFFF" if idx_a % 2 == 0 else "#F8FAFC"
-                            cat_v = str(ar.get("catégorie") or "")
-                            if "crit" in cat_v.lower() or "rouge" in cat_v.lower():
-                                c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["rouge"]
-                            elif "élev" in cat_v.lower() or "elev" in cat_v.lower() or "45" in cat_v or "chaleur" in cat_v.lower():
-                                c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["orange"]
-                            elif "pluie" in cat_v.lower():
-                                c_bg, c_fg, c_bd = ("#E0F2FE", "#0284C7", "#BAE6FD")
-                            else:
-                                c_bg, c_fg, c_bd = HIGH_CONTRAST_RISK_BADGES["jaune"]
-
-                            ind_v = str(ar.get("indicateur") or "")
-                            det_v = str(ar.get("détail") or "")
-                            alert_rows_html.append(
-                                f"<tr style='background:{row_bg};border-bottom:1px solid #E2E8F0;'>"
-                                f"<td style='padding:7px 8px;font-weight:700;color:#0B2235;'>{html.escape(str(ar.get('commune') or ''))}</td>"
-                                f"<td style='padding:7px 8px;'><span style='background:{c_bg};color:{c_fg};border:1px solid {c_bd};"
-                                f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(cat_v)}</span></td>"
-                                f"<td style='padding:7px 8px;'><span style='background:#F1F5F9;color:#0D5C75;border:1px solid #CBD5E1;"
-                                f"border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap;'>{html.escape(ind_v)}</span></td>"
-                                f"<td style='padding:7px 8px;color:#334155;font-size:11.5px;line-height:1.35;'>{html.escape(det_v)}</td>"
-                                "</tr>"
-                            )
-                        st.markdown(
-                            "<div style='width:100%;max-height:310px;overflow:auto;border:1px solid #E2E8F0;border-radius:10px;'>"
-                            "<table style='width:100%;border-collapse:collapse;font-size:12px;text-align:left;'>"
-                            "<thead><tr style='background:#0D5C75;color:#FFFFFF;position:sticky;top:0;z-index:1;'>"
-                            "<th style='padding:8px 8px;font-weight:700;'>Commune</th>"
-                            "<th style='padding:8px 8px;font-weight:700;'>Catégorie</th>"
-                            "<th style='padding:8px 8px;font-weight:700;'>Indicateur</th>"
-                            "<th style='padding:8px 8px;font-weight:700;'>Facteur principal</th>"
-                            "</tr></thead>"
-                            f"<tbody>{''.join(alert_rows_html)}</tbody></table></div>",
                             unsafe_allow_html=True,
                         )
 

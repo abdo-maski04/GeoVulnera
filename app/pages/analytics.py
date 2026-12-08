@@ -2141,12 +2141,6 @@ def render_trends(communes: list[dict], facilities: list[dict]) -> None:
     else:
         kpi_row([{ "label": "Selected Period", "value": "Not available", "icon": "◷"}, {"label": "Available Records", "value": "Not available", "icon": "▤"}, {"label": "Communes Covered", "value": "Not available", "icon": "◉"}, {"label": "Observed Variation", "value": "Not available", "icon": "↗"}])
         _unavailable("Historical Trends Overview", "Cette série historique n’est pas encore intégrée. La comparaison démographique 2014 → 2024 reste disponible.")
-    _unavailable("Historical Territorial Risk Analysis", "Historical risk analysis is awaiting validated daily risk records from the risk-scoring pipeline.")
-    _unavailable("Environmental Trends", "Historical environmental observations are not yet available for this analysis.")
-    _unavailable("Temporal Activity Heatmap", "La heatmap reste désactivée jusqu’à l’intégration d’un jeu historique adapté.")
-    with st.container(border=True):
-        st.markdown("### Historical Data Coverage")
-        st.info("Population : observations de référence 2014 et 2024 disponibles. Les séries quotidiennes de risque, météo, accessibilité et évolution des établissements ne sont pas encore intégrées.")
 
 
 def _build_alerts_command_rows(
