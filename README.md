@@ -1,37 +1,71 @@
-# TTA Health Access Risk
 
-### A data-driven approach to understanding and anticipating healthcare accessibility risks
+<div align="center">
 
-**Data-Territoires 2026 Datathon**  
+# GeoVulnera
+
+### Anticipating Healthcare Accessibility Risks Through Territorial Intelligence
+
+*From territorial data to actionable insights.*
+
+**DATA-TERRITOIRES 2026 DATATHON**
+
 Faculty of Sciences and Technologies of Tangier  
 Abdelmalek Essaâdi University · Morocco
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/)
-[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791)](https://www.postgresql.org/)
-[![Apache Airflow](https://img.shields.io/badge/Orchestration-Apache%20Airflow-017CEE)](https://airflow.apache.org/)
-[![Docker](https://img.shields.io/badge/Infrastructure-Docker-2496ED)](https://www.docker.com/)
-[![Streamlit](https://img.shields.io/badge/Application-Streamlit-FF4B4B)](https://streamlit.io/)
-[![Tests](https://img.shields.io/badge/Testing-Pytest%20%7C%20Ruff-success)](https://pytest.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-336791?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Apache Airflow](https://img.shields.io/badge/Apache_Airflow-017CEE?style=flat-square&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![Pytest](https://img.shields.io/badge/Pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)](https://pytest.org/)
+[![Ruff](https://img.shields.io/badge/Ruff-Quality-success?style=flat-square)](https://docs.astral.sh/ruff/)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+
+---
+
+| Municipalities | Provinces & Prefectures | Weather History | Forecast Horizon |
+| :---: | :---: | :---: | :---: |
+| **146** | **8** | **10 years** | **72 hours** |
+
+---
+
+[Overview](#overview) ·
+[Problem](#01-the-problem) ·
+[Methodology](#04-methodology-and-risk-assessment) ·
+[Architecture](#05-system-architecture) ·
+[Team](#07-team)
+
+</div>
+
+## Contents
+
+| Project & Impact | Science & Engineering |
+|---|---|
+| [Overview](#overview) | [03. Data Sources and Data Foundation](#03-data-sources-and-data-foundation) |
+| [01. The Problem](#01-the-problem) | [04. Methodology and Risk Assessment](#04-methodology-and-risk-assessment) |
+| [02. Datathon Context](#02-datathon-context) | [05. System Architecture](#05-system-architecture) |
+| [07. Team](#07-team) | [06. Data Engineering and Automation](#06-data-engineering-and-automation) |
 
 ---
 
 ## Overview
 
-**Where could weather conditions make healthcare less accessible, and which municipalities should receive greater attention?**
+> **Where could weather conditions make healthcare less accessible, and which municipalities should receive greater attention?**
 
-TTA Health Access Risk is a geospatial data engineering and territorial decision-support project developed for the **Data-Territoires 2026 Datathon**, organized by Morocco's High Commission for Planning (HCP).
+GeoVulnera (TTA Health Access Risk) is a geospatial data engineering and territorial decision-support project developed for the **Data-Territoires 2026 Datathon**, organized by Morocco's High Commission for Planning (HCP).
 
-The project focuses on the **Tanger-Tétouan-Al Hoceima (TTA)** region in Northern Morocco. It combines demographic information, healthcare facility locations, geographical accessibility indicators, historical weather observations and short-term meteorological forecasts to assess potential healthcare accessibility risks.
+The project focuses on the **Tanger-Tétouan-Al Hoceima (TTA)** region in Northern Morocco.
 
-Rather than relying exclusively on static distance or travel-time indicators, the project introduces a dynamic weather dimension into territorial vulnerability analysis.
+It combines demographic information, healthcare facility locations, geographical accessibility indicators, historical weather observations and short-term meteorological forecasts to assess potential healthcare accessibility risks.
+
+Rather than relying exclusively on static distance or travel-time indicators, GeoVulnera introduces a dynamic weather dimension into territorial vulnerability analysis.
 
 Its objective is to transform heterogeneous datasets into structured, explainable and regularly updated indicators that can help identify municipalities requiring particular attention.
 
 ### Project at a glance
 
 | Indicator | Coverage |
-|---|---:|
+|---|---|
 | Administrative municipalities | **146** |
 | Provinces and prefectures | **8** |
 | Historical weather period | **10 years** |
@@ -39,7 +73,10 @@ Its objective is to transform heterogeneous datasets into structured, explainabl
 | Daily processing | **Scheduled at 06:00** |
 | Geographic scope | **Tanger-Tétouan-Al Hoceima** |
 
-> **Project status:** Functional MVP undergoing final end-to-end, data-quality and scientific validation. The results are experimental decision-support indicators, not official risk alerts.
+> [!IMPORTANT]
+> **Project status:** Functional MVP undergoing final end-to-end, data-quality and scientific validation.
+>
+> The results are experimental decision-support indicators, not official risk alerts.
 
 ---
 
@@ -56,9 +93,41 @@ In rural and mountainous territories, travel conditions can be affected by sever
 
 Conventional accessibility indicators often describe relatively stable geographical conditions. However, they do not necessarily reflect the additional difficulties that may arise from changing weather conditions.
 
+### Why this matters
+
+Imagine a municipality where reaching the nearest reference hospital already requires a long journey.
+
+When heavy rainfall or extreme heat is forecast, its existing accessibility constraints become particularly relevant.
+
+How can territorial decision-makers identify these municipalities before the anticipated weather conditions occur?
+
+GeoVulnera brings geographical accessibility and meteorological hazards together to help identify where closer attention may be warranted, without claiming to predict actual road closures or patient outcomes.
+
 ### Our research question
 
 > Which municipalities in the TTA region may experience increased healthcare accessibility difficulties over the coming days, and what geographical and meteorological factors contribute to their vulnerability?
+
+### Our approach
+
+```mermaid
+flowchart LR
+    A["Weather Hazards"] --> D["Territorial Risk Assessment"]
+    B["Hospital Accessibility"] --> D
+    D --> E["Global Risk Score"]
+    C["Population Data"] --> F["Risk-weighted Population"]
+    E --> F
+    E --> G["Priority Identification"]
+    F --> G
+    G --> H["Decision Support"]
+
+    classDef input fill:#E8EFF8,stroke:#426B9A,color:#18334D;
+    classDef engine fill:#E6F4F1,stroke:#147D75,color:#123B39;
+    classDef output fill:#E9F5EB,stroke:#438557,color:#214B30;
+
+    class A,B,C input;
+    class D,E,F engine;
+    class G,H output;
+```
 
 ### Project objectives
 
@@ -75,15 +144,31 @@ Conventional accessibility indicators often describe relatively stable geographi
 
 ## 02. Datathon Context
 
-**Data-Territoires 2026 — Innovating through data for territorial development**
+<div align="center">
 
-The project addresses complementary territorial development themes:
+### Data-Territoires 2026
+
+*Innovating through data for territorial development.*
+
+</div>
+
+GeoVulnera addresses complementary territorial development themes:
 
 | Datathon theme | Project contribution |
 |---|---|
-| Access to Healthcare Services | Analysis of hospital accessibility and travel times |
-| Rural Accessibility and Isolation | Identification of geographically constrained municipalities |
-| Natural Resources and Climate Risks | Integration of historical weather data and forecasts |
+| **Access to Healthcare Services** | Analysis of hospital accessibility and travel times |
+| **Rural Accessibility and Isolation** | Identification of geographically constrained municipalities |
+| **Natural Resources and Climate Risks** | Integration of historical weather data and forecasts |
+
+### Territorial added value
+
+| Conventional approach | GeoVulnera's approach |
+|---|---|
+| Static accessibility indicators | Dynamic weather-informed assessment |
+| Isolated datasets | Integration of demographic, geographical and weather data |
+| General territorial observations | Municipality-level risk analysis |
+| Manual analysis | Automated daily processing |
+| Descriptive indicators | Forward-looking decision support |
 
 ### Potential beneficiaries
 
@@ -99,7 +184,7 @@ The application is designed as a decision-support tool that helps users explore 
 
 ## 03. Data Sources and Data Foundation
 
-The project integrates several complementary data sources.
+GeoVulnera integrates several complementary data sources to establish a consistent territorial foundation and support daily risk assessment.
 
 | Source | Data used | Purpose |
 |---|---|---|
@@ -111,7 +196,7 @@ The project integrates several complementary data sources.
 
 ### Reference data
 
-The reference data layer provides the geographical and demographic foundation of the application:
+The reference data layer provides the geographical and demographic foundation of the application.
 
 - Administrative boundaries and municipality identifiers.
 - Municipal demographic information.
@@ -122,7 +207,7 @@ The reference data layer provides the geographical and demographic foundation of
 
 ### Dynamic data
 
-The daily processing layer manages information that changes over time:
+The daily processing layer manages information that changes over time.
 
 - Weather forecast observations.
 - Daily precipitation indicators.
@@ -130,6 +215,22 @@ The daily processing layer manages information that changes over time:
 - Rainfall and heat hazard scores.
 - Global risk scores.
 - Risk-weighted population exposure.
+
+```mermaid
+flowchart LR
+    A["Reference Data"] --> C["Risk Assessment Engine"]
+    B["Dynamic Data"] --> C
+    C --> D["Updated Territorial Indicators"]
+    D --> E["Streamlit Dashboard"]
+
+    classDef reference fill:#E8EFF8,stroke:#426B9A,color:#18334D;
+    classDef dynamic fill:#E6F4F1,stroke:#147D75,color:#123B39;
+    classDef output fill:#E9F5EB,stroke:#438557,color:#214B30;
+
+    class A reference;
+    class B,C dynamic;
+    class D,E output;
+```
 
 The separation between reference data and dynamic data helps maintain a stable territorial foundation while allowing new weather information and risk results to be processed regularly.
 
@@ -143,9 +244,9 @@ Population is analyzed separately to provide additional context about the potent
 
 ### 4.1 Weather hazard assessment
 
-The system evaluates two meteorological dimensions:
+The system evaluates two meteorological dimensions.
 
-**Rainfall hazard**
+#### Rainfall hazard
 
 The rainfall component considers:
 
@@ -154,7 +255,7 @@ The rainfall component considers:
 - Local historical thresholds.
 - Separate rainfall status and hazard indicators.
 
-**Heat hazard**
+#### Heat hazard
 
 The heat component evaluates maximum temperature forecasts against locally derived thresholds.
 
@@ -162,14 +263,14 @@ The thresholds account for geographical and seasonal variation by considering mo
 
 Both components produce an independent hazard score:
 
-\[
+$$
 R_s, H_s \in \{0,1,2,3\}
-\]
+$$
 
 Where:
 
-- \(R_s\): rainfall hazard score.
-- \(H_s\): heat hazard score.
+- $R_s$: rainfall hazard score.
+- $H_s$: heat hazard score.
 - 0: no hazard identified by the available thresholds.
 - 1–3: increasing hazard intensity.
 
@@ -179,61 +280,94 @@ The system preserves the two components separately to support interpretation and
 
 Municipalities are characterized using their normal travel time to a reference hospital.
 
-The accessibility classification is:
-
 | Class | Travel time | Interpretation |
-|---|---|---|
-| 1 | Less than 15 minutes | Relatively accessible |
-| 2 | 15–45 minutes | Intermediate accessibility |
-| 3 | More than 45 minutes | Limited accessibility |
+| :---: |---|---|
+| **1** | Less than 15 minutes | Relatively accessible |
+| **2** | 15–45 minutes | Intermediate accessibility |
+| **3** | More than 45 minutes | Limited accessibility |
 
 The continuous travel-time indicator is also retained for the global risk calculation.
 
-These travel times represent normal reference conditions; they do not model real-time road closures or traffic disruptions.
+> [!NOTE]
+> These travel times represent normal reference conditions; they do not model real-time road closures or traffic disruptions.
 
 ### 4.3 Global Risk Score — V3
 
 The current scoring model combines rainfall, heat and geographical accessibility.
 
-First, the two weather hazard scores are normalized:
+#### Step 1 — Weather hazard normalization
 
-\[
+The two weather hazard scores are normalized:
+
+$$
 R = \frac{R_s}{3}
 \qquad
 H = \frac{H_s}{3}
-\]
+$$
 
-The combined meteorological hazard is calculated using:
+#### Step 2 — Combined meteorological hazard
 
-\[
+$$
 M = 1-(1-R)(1-H)
-\]
+$$
 
 This combination allows either rainfall or heat to contribute to the overall meteorological hazard while accounting for situations where both occur together.
 
+#### Step 3 — Accessibility normalization
+
 Accessibility is normalized using the observed travel-time reference range:
 
-\[
+$$
 A = \frac{T-1.0}{119.2}
-\]
+$$
 
-Where \(T\) is the municipality's reference travel time in minutes. The normalized value is constrained to the interval \([0,1]\).
+Where $T$ is the municipality's reference travel time in minutes.
 
-The final score is:
+The normalized value is constrained to the interval $[0,1]$.
 
-\[
+#### Step 4 — Final risk score
+
+$$
 \boxed{S = 100 \times M \times (0.60 + 0.40 \times A)}
-\]
+$$
 
-Where:
-
-- \(S\): global risk score, between 0 and 100.
-- \(M\): combined meteorological hazard.
-- \(A\): normalized hospital accessibility constraint.
+| Variable | Description |
+| :---: |---|
+| $S$ | Global risk score, between 0 and 100 |
+| $M$ | Combined meteorological hazard |
+| $A$ | Normalized hospital accessibility constraint |
 
 The model gives meteorological hazard the primary contribution while allowing geographical accessibility to increase the resulting score.
 
-**Important methodological principles**
+#### Scoring workflow
+
+```mermaid
+flowchart TD
+    R["Rainfall Hazard Score"] --> RN["Rainfall Normalization"]
+    H["Heat Hazard Score"] --> HN["Heat Normalization"]
+
+    RN --> M["Combined Weather Hazard"]
+    HN --> M
+
+    T["Hospital Travel Time"] --> A["Accessibility Normalization"]
+
+    M --> S["Global Risk Score: 0-100"]
+    A --> S
+
+    S --> C["Risk Classification"]
+    S --> E["Risk-weighted Population"]
+    P["Municipality Population"] --> E
+
+    classDef input fill:#E8EFF8,stroke:#426B9A,color:#18334D;
+    classDef process fill:#E6F4F1,stroke:#147D75,color:#123B39;
+    classDef output fill:#E9F5EB,stroke:#438557,color:#214B30;
+
+    class R,H,T,P input;
+    class RN,HN,M,A,S process;
+    class C,E output;
+```
+
+#### Important methodological principles
 
 - Rainfall and heat remain independently measurable.
 - Accessibility is incorporated as a continuous indicator.
@@ -243,16 +377,17 @@ The model gives meteorological hazard the primary contribution while allowing ge
 
 ### 4.4 Risk classification
 
-The global score is translated into four interpretable categories:
+The global score is translated into four interpretable categories.
 
 | Risk level | Score | Interpretation |
-|---|---:|---|
-| 🟢 Green | 0–<25 | Low estimated risk |
-| 🟡 Yellow | 25–<50 | Moderate estimated risk |
-| 🟠 Orange | 50–<85 | High estimated risk |
-| 🔴 Red | 85–100 | Very high estimated risk |
+|---| :---: |---|
+| ![Green](https://img.shields.io/badge/LOW-2E7D32?style=flat-square) | 0 ≤ S < 25 | Low estimated risk |
+| ![Yellow](https://img.shields.io/badge/MODERATE-E5B800?style=flat-square) | 25 ≤ S < 50 | Moderate estimated risk |
+| ![Orange](https://img.shields.io/badge/HIGH-E67E22?style=flat-square) | 50 ≤ S < 85 | High estimated risk |
+| ![Red](https://img.shields.io/badge/VERY_HIGH-C62828?style=flat-square) | 85 ≤ S ≤ 100 | Very high estimated risk |
 
-These categories are operational visualization thresholds for the experimental model. They should not be interpreted as officially calibrated warning levels.
+> [!WARNING]
+> These categories are operational visualization thresholds for the experimental model. They should not be interpreted as officially calibrated warning levels.
 
 ### 4.5 Population exposure
 
@@ -260,15 +395,17 @@ Population is maintained as a complementary indicator rather than being included
 
 The application uses a risk-weighted population proxy:
 
-\[
+$$
 P_{\text{weighted}} = P \times \frac{S}{100}
-\]
+$$
 
 Where:
 
-- \(P\): municipality population.
-- \(S\): global risk score.
-- \(P_{\text{weighted}}\): risk-weighted population indicator.
+| Variable | Description |
+| :---: |---|
+| $P$ | Municipality population |
+| $S$ | Global risk score |
+| $P_{\text{weighted}}$ | Risk-weighted population indicator |
 
 This indicator helps contextualize the potential territorial scale of a risk.
 
@@ -290,17 +427,21 @@ Priority ordering uses:
 
 This provides a transparent way to explore municipalities with higher estimated risk while retaining the information needed to understand why they appear in the priority list.
 
-For further methodological details, see:
+### Further documentation
 
-- [Methodology](docs/methodology.md)
-- [Technical Decisions](docs/decisions.md)
-- [Data Dictionary](docs/data_dictionary.md)
+| Document | Description |
+|---|---|
+| [Methodology](docs/methodology.md) | Detailed risk assessment methodology |
+| [Technical Decisions](docs/decisions.md) | Technical and methodological decisions |
+| [Data Dictionary](docs/data_dictionary.md) | Dataset structure and variable definitions |
 
 ---
 
 ## 05. System Architecture
 
-The project is organized into complementary data processing, storage, orchestration and visualization layers.
+GeoVulnera is organized into complementary data processing, storage, orchestration and visualization layers.
+
+The architecture separates the preparation of reference datasets from daily meteorological processing, allowing the system to produce regularly updated territorial indicators.
 
 ### Architecture overview
 
@@ -366,19 +507,43 @@ flowchart TD
     STREAMLIT --> ANALYTICS
     MAP --> PRIORITY
     ANALYTICS --> PRIORITY
+
+    classDef source fill:#E6F4F1,stroke:#147D75,color:#123B39;
+    classDef process fill:#E8EFF8,stroke:#426B9A,color:#18334D;
+    classDef storage fill:#F2EDF9,stroke:#8062A8,color:#392751;
+    classDef app fill:#E9F5EB,stroke:#438557,color:#214B30;
+
+    class HCP,OSM,ORS,METEO source;
+    class GEO,ACCESS,HISTORY,AIRFLOW,INGEST,QUALITY,SCORE,RESULT process;
+    class REFDB,PG storage;
+    class STREAMLIT,MAP,ANALYTICS,PRIORITY app;
 ```
 
 ### Main architectural components
 
 | Component | Responsibility |
 |---|---|
-| Reference data processing | Prepare territorial, demographic and healthcare datasets |
-| Weather processing | Collect and prepare historical weather and forecast data |
-| PostgreSQL | Store structured weather, threshold and risk information |
-| Apache Airflow | Orchestrate scheduled daily processing |
-| Risk scoring engine | Calculate rainfall, heat and global risk indicators |
-| Streamlit | Provide interactive maps and analytical interfaces |
-| Docker Compose | Support reproducible service deployment |
+| **Reference data processing** | Prepare territorial, demographic and healthcare datasets |
+| **Weather processing** | Collect and prepare historical weather and forecast data |
+| **PostgreSQL** | Store structured weather, threshold and risk information |
+| **Apache Airflow** | Orchestrate scheduled daily processing |
+| **Risk scoring engine** | Calculate rainfall, heat and global risk indicators |
+| **Streamlit** | Provide interactive maps and analytical interfaces |
+| **Docker Compose** | Support reproducible service deployment |
+
+### Technology stack
+
+| Layer | Technologies |
+|---|---|
+| Programming | Python |
+| Data storage | PostgreSQL |
+| Workflow orchestration | Apache Airflow |
+| Infrastructure | Docker, Docker Compose |
+| Application | Streamlit |
+| Geospatial data | OpenStreetMap, OpenRouteService |
+| Weather data | Open-Meteo |
+| Testing and code quality | Pytest, Ruff |
+| Version control | Git, GitHub |
 
 ---
 
@@ -386,19 +551,34 @@ flowchart TD
 
 The daily data workflow is orchestrated using **Apache Airflow**.
 
+The pipeline integrates forecast ingestion, data quality checks, risk computation and result validation into a scheduled workflow.
+
 ### Main DAG
+
+<div align="center">
 
 `daily_health_access_risk`
 
+![Schedule](https://img.shields.io/badge/Schedule-Daily_at_06%3A00-017CEE?style=flat-square&logo=apacheairflow)
+![Timezone](https://img.shields.io/badge/Timezone-Africa%2FCasablanca-147D75?style=flat-square)
+
+</div>
+
 ```mermaid
 flowchart LR
-    A["Check Prerequisites"]
-    B["Load Weather Forecast"]
-    C["Validate Forecast"]
-    D["Compute Daily Risk"]
-    E["Validate Risk Results"]
+    A["01. Check Prerequisites"]
+    B["02. Load Weather Forecast"]
+    C["03. Validate Forecast"]
+    D["04. Compute Daily Risk"]
+    E["05. Validate Risk Results"]
 
     A --> B --> C --> D --> E
+
+    classDef check fill:#E6F4F1,stroke:#147D75,color:#123B39;
+    classDef compute fill:#E8EFF8,stroke:#426B9A,color:#18334D;
+
+    class A,C,E check;
+    class B,D compute;
 ```
 
 ### Pipeline tasks
@@ -418,9 +598,123 @@ flowchart LR
 | Orchestration | Apache Airflow |
 | DAG | `daily_health_access_risk` |
 | Frequency | Daily |
-| Scheduled time | 06:00 |
+| Scheduled time | **06:00** |
 | Time zone | `Africa/Casablanca` |
 | Executor | LocalExecutor |
 | Retries | 3 for applicable tasks |
 | Retry delay | 5 minutes |
-| Standard task timeout | 10 minutes
+| Standard task timeout | 10 minutes |
+
+---
+
+## 07. Team
+
+<div align="center">
+
+### Three complementary profiles. One shared vision.
+
+*Combining data engineering, geospatial analysis and application development to address real territorial challenges.*
+
+**Faculty of Sciences and Technologies of Tangier**  
+Abdelmalek Essaâdi University
+
+</div>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <h3>Hakima Fiach</h3>
+      <strong>Data & Geospatial Engineering</strong>
+      <br><br>
+      <a href="https://www.linkedin.com/in/hakima-fiach-a9a033393/">
+        <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
+      </a>
+    </td>
+    <td width="33%" align="center">
+      <h3>Abderrahmane Maski</h3>
+      <strong>Data Engineering & Pipeline Orchestration</strong>
+      <br><br>
+      <a href="https://www.linkedin.com/in/abderrahmane-maski-4a46262b9/">
+        <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
+      </a>
+    </td>
+    <td width="33%" align="center">
+      <h3>Salma Ait Sioui</h3>
+      <strong>Routing & Application Development</strong>
+      <br><br>
+      <a href="https://www.linkedin.com/in/salma-ait-sioui-77737233b/">
+      <img src="https://img.shields.io/badge/LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="LinkedIn">
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <strong>Areas of responsibility</strong>
+      <ul>
+        <li>Territorial and demographic data processing</li>
+        <li>Municipality reference datasets</li>
+        <li>Geospatial data and administrative boundaries</li>
+        <li>Data quality and validation</li>
+        <li>Risk scoring methodology</li>
+        <li>Scoring tests and sensitivity analysis</li>
+        <li>Dataset and data dictionary documentation</li>
+      </ul>
+    </td>
+    <td valign="top">
+      <strong>Areas of responsibility</strong>
+      <ul>
+        <li>Weather data ingestion and processing</li>
+        <li>Historical weather analysis and local thresholds</li>
+        <li>ETL pipeline development</li>
+        <li>Apache Airflow orchestration</li>
+        <li>PostgreSQL database infrastructure</li>
+        <li>Docker and reproducibility</li>
+        <li>Pipeline reliability and technical documentation</li>
+      </ul>
+    </td>
+    <td valign="top">
+      <strong>Areas of responsibility</strong>
+      <ul>
+        <li>Healthcare facility identification</li>
+        <li>OpenRouteService integration</li>
+        <li>Hospital accessibility and routing analysis</li>
+        <li>Streamlit application development</li>
+        <li>Interactive maps and territorial visualization</li>
+        <li>Dashboard design and user experience</li>
+        <li>Project demonstration and presentation</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+### Collaboration
+
+The project follows a collaborative development approach built around complementary areas of responsibility.
+
+- Shared technical and methodological decisions.
+- Cross-review of contributions through pull requests.
+- Collaborative documentation and scientific validation.
+- Shared understanding of the complete data lifecycle.
+- Collective preparation of project deliverables and demonstrations.
+
+Each member contributes to their primary domain while participating in the overall development and evaluation of GeoVulnera.
+
+---
+
+<div align="center">
+
+## GeoVulnera
+
+**Understanding territorial vulnerability. Supporting informed decisions.**
+
+Developed for the **Data-Territoires 2026 Datathon**
+
+Faculty of Sciences and Technologies of Tangier  
+Abdelmalek Essaâdi University · Morocco
+
+*Data for territories. Technology for people.*
+
+---
+
+[Back to top](#geovulnera)
+
+</div>
