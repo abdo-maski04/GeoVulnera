@@ -10,6 +10,7 @@ Organisation harmonisée Wellnest en 3 colonnes :
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 from pathlib import Path
@@ -44,7 +45,7 @@ _OSM_PYDECK_STYLE = {
             "type": "raster",
             "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
             "tileSize": 256,
-            "attribution": "&copy; OpenStreetMap contributors",
+            "attribution": "© OpenStreetMap contributors",
         }
     },
     "layers": [
@@ -57,6 +58,9 @@ _OSM_PYDECK_STYLE = {
         }
     ],
 }
+_OSM_PYDECK_STYLE_URI = "data:application/json;base64," + base64.b64encode(
+    json.dumps(_OSM_PYDECK_STYLE).encode("utf-8")
+).decode("ascii")
 
 try:
     from pages.leaflet_sig_builder import generate_leaflet_sig_html
@@ -824,10 +828,10 @@ def render_hospital_routes_map(
                             pitch=30 if not selected_commune_code else 40,
                             bearing=0,
                         ),
-                        map_provider="mapbox",
-                        map_style=_OSM_PYDECK_STYLE,
+                        map_provider=None,
+                        map_style=_OSM_PYDECK_STYLE_URI,
                     )
-                    st.pydeck_chart(deck, use_container_width=True)
+                    st.pydeck_chart(deck, use_container_width=True, height=640)
                     st.markdown(_pydeck_bottom_left_legend_html(active_layers), unsafe_allow_html=True)
 
         # COLONNE DROITE (~22%) — Itinéraire sélectionné
