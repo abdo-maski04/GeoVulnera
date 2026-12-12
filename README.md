@@ -689,7 +689,7 @@ docker compose logs --tail=100
 From the project root, activate the virtual environment and launch the application's Streamlit entry point.
 
 ```powershell
-python -m streamlit run app.py
+python -m streamlit run app/streamlit_app.py
 ```
 
 Streamlit normally opens the application at:
